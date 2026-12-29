@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "OboeNEON 16-Band IIR DSP",
+  "short_name": "NEON 16-Band DSP",
+  "version": "1.0.0",
+  "description": "專業雙聲道 16-Band IIR 串流音效處理器：支援 YouTube、YT Music、Spotify Web 等所有分頁，完整提供 Peaking、Lo-Shelf、Hi-Shelf、LPF、HPF、Notch 與即時頻響圖。",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "activeTab"
+  ],
+  "action": {
+    "default_title": "OboeNEON 16-Band IIR DSP",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

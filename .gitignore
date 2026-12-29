@@ -19,3 +19,6 @@ Thumbs.db
 # Keystores & secrets
 *.jks
 *.keystore
+
+# Local downloaded release artifacts (published via GitHub Releases)
+release/
