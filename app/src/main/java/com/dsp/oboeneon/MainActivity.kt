@@ -14,6 +14,9 @@ import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.dsp.oboeneon.streaming.PlaybackCaptureService
 import com.dsp.oboeneon.ui.DspStudioScreen
 import com.dsp.oboeneon.ui.DspViewModel
@@ -49,6 +52,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 全螢幕橫向沉浸模式：隱藏系統狀態列以最大化 Pro-Q 4 頻響圖與旋鈕操作空間
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.statusBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 DspStudioScreen(
