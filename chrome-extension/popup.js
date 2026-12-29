@@ -166,7 +166,7 @@ function drawKnob(el, norm, accent, { centerZero = false, enabled = true } = {})
   c.stroke();
 }
 
-function bindKnob(el, getNorm, setNorm, onReset) {
+function bindKnob(el, getNorm, setNorm, onReset, { wheelStep = 0.02, fineStep = 0.004 } = {}) {
   let dragging = false;
   let lastY = 0;
   let lastX = 0;
@@ -183,13 +183,26 @@ function bindKnob(el, getNorm, setNorm, onReset) {
     const dx = e.clientX - lastX;
     lastY = e.clientY;
     lastX = e.clientX;
-    const next = Math.max(0, Math.min(1, getNorm() + (dy + dx * 0.4) / 180));
+    const sens = e.shiftKey ? 540 : 180;
+    const next = Math.max(0, Math.min(1, getNorm() + (dy + dx * 0.4) / sens));
     setNorm(next);
   });
   window.addEventListener('mouseup', () => {
     dragging = false;
   });
   el.addEventListener('dblclick', () => onReset());
+  const wheelTarget = el.parentElement || el;
+  wheelTarget.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const dir = e.deltaY < 0 ? 1 : -1;
+      const step = e.shiftKey ? fineStep : wheelStep;
+      const next = Math.max(0, Math.min(1, getNorm() + dir * step));
+      setNorm(next);
+    },
+    { passive: false }
+  );
 }
 
 // ============================================================================
@@ -539,12 +552,65 @@ canvas.addEventListener('dblclick', () => {
   updateActiveBand((b) => ({ ...b, gainDb: 0 }));
 });
 
-// Bind 4 Rotary Knobs
+// 頻響圖滑鼠滾輪支援：
+// - 直接滾輪：增減選中頻段的 Gain (若為 LPF/HPF/Notch 則自動改調 Q)
+// - Ctrl/Alt + 滾輪：調整 Q 值 (帶寬)
+// - Shift + 滾輪：精細微調模式
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const dir = e.deltaY < 0 ? 1 : -1;
+    const active = getActiveBand();
+    const tm = FILTER_TYPES.find((t) => t.id === active.type) || FILTER_TYPES[0];
+
+    if (e.ctrlKey || e.altKey || !tm.usesGain) {
+      const curNorm = (Math.log(Math.min(16, Math.max(0.1, active.q))) - MIN_LOG_Q) / (MAX_LOG_Q - MIN_LOG_Q);
+      const step = e.shiftKey ? 0.008 : 0.03;
+      const nextNorm = Math.max(0, Math.min(1, curNorm + dir * step));
+      updateActiveBand((b) => ({ ...b, q: Math.exp(MIN_LOG_Q + nextNorm * (MAX_LOG_Q - MIN_LOG_Q)) }));
+    } else {
+      const stepDb = e.shiftKey ? 0.1 : 0.5;
+      updateActiveBand((b) => ({
+        ...b,
+        gainDb: Math.max(-18, Math.min(18, Math.round((b.gainDb + dir * stepDb) * 10) / 10))
+      }));
+    }
+  },
+  { passive: false }
+);
+
+// 16 頻段列與濾波器列支援滾輪快速切換
+bandStrip.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const dir = e.deltaY < 0 ? -1 : 1;
+    config.selectedBandIndex = (config.selectedBandIndex + dir + 16) % 16;
+    renderAll();
+  },
+  { passive: false }
+);
+
+filterTypeRow.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const dir = e.deltaY < 0 ? -1 : 1;
+    const curIdx = FILTER_TYPES.findIndex((t) => t.id === getActiveBand().type);
+    const nextType = FILTER_TYPES[(curIdx + dir + FILTER_TYPES.length) % FILTER_TYPES.length].id;
+    updateActiveBand((b) => ({ ...b, type: nextType }));
+  },
+  { passive: false }
+);
+
+// Bind 4 Rotary Knobs (含滑鼠拖曳 + 滑鼠滾輪增減 + Shift 精調 + 雙擊歸零)
 bindKnob(
   knobFreq,
   () => (Math.log(Math.min(20000, Math.max(20, getActiveBand().frequencyHz))) - MIN_LOG_F) / (MAX_LOG_F - MIN_LOG_F),
   (v) => updateActiveBand((b) => ({ ...b, frequencyHz: Math.exp(MIN_LOG_F + v * (MAX_LOG_F - MIN_LOG_F)) })),
-  () => updateActiveBand((b) => ({ ...b, frequencyHz: DEFAULT_FREQS[b.index] }))
+  () => updateActiveBand((b) => ({ ...b, frequencyHz: DEFAULT_FREQS[b.index] })),
+  { wheelStep: 0.015, fineStep: 0.003 }
 );
 
 bindKnob(
@@ -555,14 +621,16 @@ bindKnob(
     if (!tm.usesGain) return;
     updateActiveBand((b) => ({ ...b, gainDb: Math.round((v * 36 - 18) * 10) / 10 }));
   },
-  () => updateActiveBand((b) => ({ ...b, gainDb: 0 }))
+  () => updateActiveBand((b) => ({ ...b, gainDb: 0 })),
+  { wheelStep: 0.5 / 36, fineStep: 0.1 / 36 }
 );
 
 bindKnob(
   knobQ,
   () => (Math.log(Math.min(16, Math.max(0.1, getActiveBand().q))) - MIN_LOG_Q) / (MAX_LOG_Q - MIN_LOG_Q),
   (v) => updateActiveBand((b) => ({ ...b, q: Math.exp(MIN_LOG_Q + v * (MAX_LOG_Q - MIN_LOG_Q)) })),
-  () => updateActiveBand((b) => ({ ...b, q: 1.414 }))
+  () => updateActiveBand((b) => ({ ...b, q: 1.414 })),
+  { wheelStep: 0.025, fineStep: 0.005 }
 );
 
 bindKnob(
@@ -577,7 +645,8 @@ bindKnob(
     config.preampDb = 0;
     pushConfig();
     renderAll();
-  }
+  },
+  { wheelStep: 0.5 / 30, fineStep: 0.1 / 30 }
 );
 
 // Top tabs & buttons
