@@ -9,8 +9,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 11+ 查詢並一鍵啟動官方 YouTube / YouTube Music App -->
+    <queries>
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.spotify.music" />
+    </queries>
+
     <application
         android:allowBackup="true"
+        android:allowAudioPlaybackCapture="true"
         android:label="Oboe NEON 16-Band DSP"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
@@ -31,5 +39,21 @@
             android:name=".streaming.PlaybackCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- 官方 YouTube / YouTube Music 背景 16-Band DSP 前景服務 -->
+        <service
+            android:name=".youtube.YouTubeDspService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- 監聽 YouTube / YouTube Music / Spotify 系統 Audio Effect Session -->
+        <receiver
+            android:name=".youtube.AudioSessionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.action.OPEN_AUDIO_EFFECT_CONTROL_SESSION" />
+                <action android:name="android.media.action.CLOSE_AUDIO_EFFECT_CONTROL_SESSION" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,6 +17,8 @@ import androidx.core.content.ContextCompat
 import com.dsp.oboeneon.streaming.PlaybackCaptureService
 import com.dsp.oboeneon.ui.DspStudioScreen
 import com.dsp.oboeneon.ui.DspViewModel
+import com.dsp.oboeneon.youtube.SystemSessionDspManager
+import com.dsp.oboeneon.youtube.YouTubeDspService
 
 class MainActivity : ComponentActivity() {
 
@@ -51,9 +54,47 @@ class MainActivity : ComponentActivity() {
                 DspStudioScreen(
                     viewModel = viewModel,
                     onRequestExternalCapture = ::requestExternalAppCapture,
-                    onStopExternalCapture = ::stopExternalAppCapture
+                    onStopExternalCapture = ::stopExternalAppCapture,
+                    onToggleYouTubeSystemDsp = ::toggleYouTubeSystemDsp,
+                    onLaunchYouTubeApp = ::launchYouTubeApp
                 )
             }
+        }
+    }
+
+    private fun toggleYouTubeSystemDsp(enable: Boolean, useGlobalMix: Boolean) {
+        if (!enable) {
+            val stopIntent = Intent(this, YouTubeDspService::class.java).apply {
+                action = YouTubeDspService.ACTION_STOP
+            }
+            startService(stopIntent)
+            SystemSessionDspManager.setEnabled(enabled = false, useGlobalMix = useGlobalMix)
+            return
+        }
+
+        val startIntent = Intent(this, YouTubeDspService::class.java).apply {
+            action = YouTubeDspService.ACTION_START
+            putExtra(YouTubeDspService.EXTRA_USE_GLOBAL_MIX, useGlobalMix)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(startIntent)
+        } else {
+            startService(startIntent)
+        }
+    }
+
+    private fun launchYouTubeApp(packageName: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+        } else {
+            val fallbackUrl = if (packageName.contains("music")) {
+                "https://music.youtube.com"
+            } else {
+                "https://m.youtube.com"
+            }
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)))
         }
     }
 

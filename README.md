@@ -17,7 +17,9 @@
   - `AAudio` + `PerformanceMode::LowLatency` + `SharingMode::Exclusive`
   - 動態緩衝區鎖定 `2 * framesPerBurst`，支援藍牙 / USB DAC / 耳機熱插拔自動重建
   - 內建粉紅噪音、雙音、20Hz–20kHz 對數掃頻測試訊號產生器
-- **多平台串流整合**
+- **多平台串流與 YouTube / YouTube Music 雙模式整合**
+  - **官方 YouTube / YouTube Music 系統級背景 DSP（免 Root、無回音）**：透過 `AudioSessionReceiver` 監聽串流 App Session 或掛載 Global Mix，將 C++ 雙精度 16-Band IIR 頻響曲線即時映射至每聲道 32-Band `DynamicsProcessing`（突破官方 YouTube 封鎖 `AudioPlaybackCapture` 限制）
+  - **內建 YouTube / YT Music 播放器**：內嵌 WebView 並自動掛載獨立左右聲道 16-Band `BiquadFilterNode` 鏈，邊看影片邊調音
   - **Media3 ExoPlayer 橋接**：支援 HLS (`.m3u8`)、MPEG-DASH (`.mpd`)、FLAC/AAC/MP3/Icecast 串流，透過 `SonicAudioProcessor` 自動對齊 Oboe 取樣率並以 `DirectByteBuffer` 零拷貝送入 C++ 無鎖環形緩衝區
   - **Android 10+ 外部 App 音訊擷取**：透過 `AudioPlaybackCapture` 前景服務即時處理支援擷取之串流平台音訊
 - **Jetpack Compose Pro DSP Studio UI**

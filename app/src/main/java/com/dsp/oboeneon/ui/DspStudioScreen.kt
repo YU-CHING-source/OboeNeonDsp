@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.dsp.oboeneon.dsp.FilterType
 import com.dsp.oboeneon.dsp.TestSignalMode
 import com.dsp.oboeneon.streaming.StreamingPlayerManager
+import com.dsp.oboeneon.youtube.YouTubeWebPlayer
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log10
@@ -30,7 +31,9 @@ import kotlin.math.log10
 fun DspStudioScreen(
     viewModel: DspViewModel,
     onRequestExternalCapture: () -> Unit,
-    onStopExternalCapture: () -> Unit
+    onStopExternalCapture: () -> Unit,
+    onToggleYouTubeSystemDsp: (enable: Boolean, useGlobalMix: Boolean) -> Unit,
+    onLaunchYouTubeApp: (packageName: String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val scrollState = rememberScrollState()
@@ -53,6 +56,24 @@ fun DspStudioScreen(
             activeBand = state.activeBand,
             channelMode = state.channelMode
         )
+
+        // 2.5 YouTube / YouTube Music 專屬音效連線面板（支援官方 App 背景 DSP 與內建播放器）
+        YouTubeIntegrationPanel(
+            state = state,
+            onToggleSystemDsp = onToggleYouTubeSystemDsp,
+            onLaunchYouTubeApp = onLaunchYouTubeApp,
+            onToggleEmbeddedYouTube = viewModel::toggleEmbeddedYouTube
+        )
+
+        if (state.showEmbeddedYouTube) {
+            YouTubeWebPlayer(
+                leftBands = state.leftBands,
+                rightBands = state.rightBands,
+                preampDb = state.preampDb,
+                masterBypass = state.masterBypass,
+                limiterEnabled = state.limiterEnabled
+            )
+        }
 
         // 3. 串流輸入源 & 測試訊號面板
         StreamingSourcePanel(
@@ -174,6 +195,102 @@ private fun PeakMeterBar(label: String, peakLinear: Float, color: Color) {
             trackColor = Color(0xFF0F172A)
         )
         Text("${String.format("%5.1f", db)} dB", color = Color(0xFF94A3B8), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun YouTubeIntegrationPanel(
+    state: DspUiState,
+    onToggleSystemDsp: (enable: Boolean, useGlobalMix: Boolean) -> Unit,
+    onLaunchYouTubeApp: (packageName: String) -> Unit,
+    onToggleEmbeddedYouTube: () -> Unit
+) {
+    val yt = state.youTubeSession
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+            .border(
+                1.dp,
+                if (yt.enabled || state.showEmbeddedYouTube) Color(0xFFEF4444) else Color(0xFF334155),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "YouTube / YT Music 音效連線",
+                color = Color(0xFFF8FAFC),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = if (yt.enabled) "已連線" else "待命",
+                color = if (yt.enabled) Color(0xFF10B981) else Color(0xFF94A3B8),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Text(
+            text = "${yt.statusMessage} (${yt.activeAppName})",
+            color = Color(0xFFCBD5E1),
+            fontSize = 11.sp
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { onToggleSystemDsp(!yt.enabled, yt.useGlobalMix) },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (yt.enabled) Color(0xFFDC2626) else Color(0xFFEF4444)
+                )
+            ) {
+                Text(
+                    if (yt.enabled) "關閉官方 YouTube DSP" else "啟用官方 YouTube DSP",
+                    fontSize = 12.sp
+                )
+            }
+
+            OutlinedButton(onClick = onToggleEmbeddedYouTube) {
+                Text(
+                    if (state.showEmbeddedYouTube) "收合內建 YT" else "內建 YT 播放器",
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = yt.useGlobalMix,
+                onClick = { onToggleSystemDsp(yt.enabled, true) },
+                label = { Text("全域混音(推薦)", fontSize = 11.sp) }
+            )
+            FilterChip(
+                selected = !yt.useGlobalMix,
+                onClick = { onToggleSystemDsp(yt.enabled, false) },
+                label = { Text("僅追蹤 Session", fontSize = 11.sp) }
+            )
+            AssistChip(
+                onClick = {
+                    if (!yt.enabled) onToggleSystemDsp(true, true)
+                    onLaunchYouTubeApp("com.google.android.youtube")
+                },
+                label = { Text("開啟 YouTube", fontSize = 11.sp) }
+            )
+            AssistChip(
+                onClick = {
+                    if (!yt.enabled) onToggleSystemDsp(true, true)
+                    onLaunchYouTubeApp("com.google.android.apps.youtube.music")
+                },
+                label = { Text("YT Music", fontSize = 11.sp) }
+            )
+        }
     }
 }
 

@@ -10,6 +10,8 @@ import com.dsp.oboeneon.dsp.NativeDspBridge
 import com.dsp.oboeneon.dsp.TestSignalMode
 import com.dsp.oboeneon.streaming.PlaybackCaptureService
 import com.dsp.oboeneon.streaming.StreamingPlayerManager
+import com.dsp.oboeneon.youtube.SystemSessionDspManager
+import com.dsp.oboeneon.youtube.YouTubeSessionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +42,8 @@ data class DspUiState(
     val isStreamPlaying: Boolean = false,
     val streamStatus: String = "待命",
     val isCapturingExternal: Boolean = false,
+    val youTubeSession: YouTubeSessionState = YouTubeSessionState(),
+    val showEmbeddedYouTube: Boolean = false,
     val leftResponseDb: FloatArray = FloatArray(GRAPH_POINTS),
     val rightResponseDb: FloatArray = FloatArray(GRAPH_POINTS)
 ) {
@@ -78,6 +82,13 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
 
         syncAllBandsToNative()
         refreshFrequencyResponses()
+
+        // 監聽 YouTube / 外部串流系統級 AudioSession 狀態
+        viewModelScope.launch {
+            SystemSessionDspManager.state.collect { ytState ->
+                _uiState.update { it.copy(youTubeSession = ytState) }
+            }
+        }
 
         // 15Hz 輕量輪詢引擎遙測 (延遲 ms、XRun、L/R Peak 電平)
         viewModelScope.launch {
@@ -144,10 +155,25 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         refreshFrequencyResponses()
     }
 
+    fun toggleEmbeddedYouTube() {
+        val next = !_uiState.value.showEmbeddedYouTube
+        if (next) {
+            streamingManager.stop()
+            NativeDspBridge.setTestSignalMode(TestSignalMode.OFF)
+        }
+        _uiState.update {
+            it.copy(
+                showEmbeddedYouTube = next,
+                testSignalMode = if (next) TestSignalMode.OFF else it.testSignalMode
+            )
+        }
+    }
+
     fun toggleLimiter() {
         val next = !_uiState.value.limiterEnabled
         NativeDspBridge.setLimiterEnabled(next)
         _uiState.update { it.copy(limiterEnabled = next) }
+        syncSystemSessionDsp()
     }
 
     fun setTestSignalMode(mode: TestSignalMode) {
@@ -240,6 +266,16 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         val lResp = NativeDspBridge.computeResponseDb(0, DspUiState.GRAPH_FREQS_HZ)
         val rResp = NativeDspBridge.computeResponseDb(1, DspUiState.GRAPH_FREQS_HZ)
         _uiState.update { it.copy(leftResponseDb = lResp, rightResponseDb = rResp) }
+        syncSystemSessionDsp()
+    }
+
+    private fun syncSystemSessionDsp() {
+        val s = _uiState.value
+        SystemSessionDspManager.syncFromNativeDsp(
+            preampDb = s.preampDb,
+            bypass = s.masterBypass,
+            limiterEnabled = s.limiterEnabled
+        )
     }
 
     override fun onCleared() {
