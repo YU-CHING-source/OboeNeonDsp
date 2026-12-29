@@ -30,6 +30,12 @@ inline void enableFlushToZero() noexcept {
 #endif
 }
 
+inline float scalarSoftClip(float x) noexcept {
+    x = std::clamp(x, -3.0f, 3.0f);
+    const float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
 #if DSP_HAS_NEON
 
 inline float32x4_t neonFma(float32x4_t acc, float32x4_t a, float32x4_t b) noexcept {
@@ -151,12 +157,6 @@ inline void processGroupNeon(QuadBiquadGroup& g, float* __restrict samples, int3
 }
 
 #else
-
-inline float scalarSoftClip(float x) noexcept {
-    x = std::clamp(x, -3.0f, 3.0f);
-    const float x2 = x * x;
-    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-}
 
 /**
  * x86 / x86_64 模擬器相容回退版本（數學行為與 ARM NEON 管線版本完全一致）
