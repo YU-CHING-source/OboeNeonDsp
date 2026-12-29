@@ -23,8 +23,7 @@ target_include_directories(oboeneondsp PRIVATE
 if(${ANDROID_ABI} STREQUAL "armeabi-v7a")
     target_compile_options(oboeneondsp PRIVATE
         -O3
-        -mfpu=neon-vfpv4
-        -mfloat-abi=softfp
+        -mfpu=neon
         -ffast-math
         -funroll-loops
     )

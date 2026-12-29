@@ -1,0 +1,68 @@
+name: Build Android APK (Oboe + ARM NEON)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android SDK 35, NDK 26.3 & CMake 3.22.1
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "cmake;3.22.1" \
+            "ndk;26.3.11579264"
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build Debug & Release APKs (ARM64 NEON + ARMv7 NEON + x86_64)
+        run: gradle assembleDebug assembleRelease --stacktrace
+
+      - name: Rename APKs for distribution
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/OboeNeonDsp-v1.0.0-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/OboeNeonDsp-v1.0.0-debug.apk
+          ls -lh dist/
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: OboeNeonDsp-APKs
+          path: dist/*.apk
+
+      - name: Publish GitHub Release with APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/OboeNeonDsp-v1.0.0-release.apk dist/OboeNeonDsp-v1.0.0-debug.apk --clobber
+          else
+            gh release create "$TAG" \
+              dist/OboeNeonDsp-v1.0.0-release.apk \
+              dist/OboeNeonDsp-v1.0.0-debug.apk \
+              --title "OboeNeonDsp v1.0.0 (ARM NEON 16-Band IIR + YouTube DSP)" \
+              --notes "可直接安裝於 Android 8.0+ (ARM64/ARMv7/x86_64) 的 16-Band IIR DSP App。支援 Google Oboe 超低延遲 (<10ms) ARM NEON 向量運算、6 種濾波器 (Peaking / Lo-Shelf / Hi-Shelf / LPF / HPF / Notch)、以及 YouTube / YouTube Music 雙模式音效調整。"
+          fi
