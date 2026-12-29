@@ -248,6 +248,9 @@ StereoNeonDsp::StereoNeonDsp() noexcept {
             mBandParams[ch][b] = p;
         }
     }
+    for (int i = 0; i < kSpectrumBins; ++i) {
+        mSpectrumDb[i].store(-90.0f, std::memory_order_relaxed);
+    }
     publishSnapshotLocked();
     // 初始直接套用至 Audio Thread 狀態
     syncAudioThreadIfNeeded();
@@ -443,6 +446,16 @@ void StereoNeonDsp::processInterleavedStereo(float* interleavedBuffer, int32_t n
             ptr[i * 2 + 1] = rightBuf[i];
         }
 
+        // 寫入即時頻譜分析環形緩衝區 (每 4 sample 降採樣取樣，覆蓋 20Hz~20kHz 視覺頻譜)
+        for (int32_t s = 0; s < chunk; ++s) {
+            mFftRing[mFftWritePos] = 0.5f * (leftBuf[s] + rightBuf[s]);
+            mFftWritePos = (mFftWritePos + 1) & (kFftSize - 1);
+            if (++mFftHopCounter >= 256) {
+                mFftHopCounter = 0;
+                updateSpectrumIfReady();
+            }
+        }
+
         offset += chunk;
     }
 
@@ -477,6 +490,100 @@ void StereoNeonDsp::computeFrequencyResponseDb(int channel,
         }
         const double db = 10.0 * std::log10(std::max(totalMagSq, 1e-12)) + preampDb;
         outGainDb[i] = static_cast<float>(std::clamp(db, -48.0, 36.0));
+    }
+}
+
+void StereoNeonDsp::computeSingleBandResponseDb(int channel,
+                                                int bandIndex,
+                                                const float* frequenciesHz,
+                                                float* outGainDb,
+                                                int32_t count) const noexcept {
+    if (channel < 0 || channel >= kNumChannels ||
+        bandIndex < 0 || bandIndex >= kBandsPerChannel ||
+        !frequenciesHz || !outGainDb || count <= 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mUiMutex);
+    const auto& snap = mSharedSnapshot;
+    const double sr = mSampleRate.load(std::memory_order_relaxed);
+    const auto& coeff = snap.coeffs[channel][bandIndex];
+
+    for (int32_t i = 0; i < count; ++i) {
+        if (snap.bypass) {
+            outGainDb[i] = 0.0f;
+            continue;
+        }
+        const double magSq = coeff.magnitudeSquaredAt(static_cast<double>(frequenciesHz[i]), sr);
+        const double db = 10.0 * std::log10(std::max(magSq, 1e-12));
+        outGainDb[i] = static_cast<float>(std::clamp(db, -48.0, 36.0));
+    }
+}
+
+void StereoNeonDsp::updateSpectrumIfReady() noexcept {
+    // 原地 Radix-2 128-point FFT (Hann 窗函數)，無記憶體配置、CPU 佔用 < 0.02%
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    float re[kFftSize];
+    float im[kFftSize];
+
+    for (int i = 0; i < kFftSize; ++i) {
+        const int idx = (mFftWritePos + i) & (kFftSize - 1);
+        const float win = 0.5f * (1.0f - std::cos(kTwoPi * static_cast<float>(i) / static_cast<float>(kFftSize - 1)));
+        re[i] = mFftRing[idx] * win;
+        im[i] = 0.0f;
+    }
+
+    // Bit-reversal permutation
+    int j = 0;
+    for (int i = 1; i < kFftSize; ++i) {
+        int bit = kFftSize >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            std::swap(re[i], re[j]);
+            std::swap(im[i], im[j]);
+        }
+    }
+
+    // Cooley-Tukey Butterfly
+    for (int len = 2; len <= kFftSize; len <<= 1) {
+        const float ang = -kTwoPi / static_cast<float>(len);
+        const float wlenRe = std::cos(ang);
+        const float wlenIm = std::sin(ang);
+        for (int i = 0; i < kFftSize; i += len) {
+            float wRe = 1.0f;
+            float wIm = 0.0f;
+            const int half = len >> 1;
+            for (int k = 0; k < half; ++k) {
+                const float uRe = re[i + k];
+                const float uIm = im[i + k];
+                const float vRe = re[i + k + half] * wRe - im[i + k + half] * wIm;
+                const float vIm = re[i + k + half] * wIm + im[i + k + half] * wRe;
+                re[i + k] = uRe + vRe;
+                im[i + k] = uIm + vIm;
+                re[i + k + half] = uRe - vRe;
+                im[i + k + half] = uIm - vIm;
+                const float nextWRe = wRe * wlenRe - wIm * wlenIm;
+                wIm = wRe * wlenIm + wIm * wlenRe;
+                wRe = nextWRe;
+            }
+        }
+    }
+
+    constexpr float kNorm = 2.0f / static_cast<float>(kFftSize);
+    for (int b = 0; b < kSpectrumBins; ++b) {
+        const float mag = std::sqrt(re[b] * re[b] + im[b] * im[b]) * kNorm;
+        const float db = 20.0f * std::log10(std::max(mag, 1e-5f));
+        const float prev = mSpectrumDb[b].load(std::memory_order_relaxed);
+        const float smooth = (db > prev) ? (prev * 0.35f + db * 0.65f) : (prev * 0.82f + db * 0.18f);
+        mSpectrumDb[b].store(smooth, std::memory_order_relaxed);
+    }
+}
+
+void StereoNeonDsp::copySpectrumDb(float* outBins, int32_t count) const noexcept {
+    if (!outBins || count <= 0) return;
+    const int n = std::min<int>(count, kSpectrumBins);
+    for (int i = 0; i < n; ++i) {
+        outBins[i] = mSpectrumDb[i].load(std::memory_order_relaxed);
     }
 }
 

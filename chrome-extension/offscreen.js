@@ -13,6 +13,7 @@ let analyserL = null;
 let analyserR = null;
 let timeDataL = null;
 let timeDataR = null;
+let freqDataL = null;
 let currentConfig = null;
 
 function stopCapture() {
@@ -102,8 +103,10 @@ async function startCapture(streamId, config) {
   analyserR = audioCtx.createAnalyser();
   analyserL.fftSize = 256;
   analyserR.fftSize = 256;
+  analyserL.smoothingTimeConstant = 0.78;
   timeDataL = new Float32Array(analyserL.fftSize);
   timeDataR = new Float32Array(analyserR.fftSize);
+  freqDataL = new Float32Array(analyserL.frequencyBinCount);
 
   sourceNode.connect(splitter);
   merger.connect(preampGain);
@@ -193,11 +196,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       if (msg.type === 'GET_METERS') {
+        let spectrumDb = null;
+        if (analyserL && freqDataL) {
+          analyserL.getFloatFrequencyData(freqDataL);
+          spectrumDb = Array.from(freqDataL.slice(0, 64), (v) =>
+            Number.isFinite(v) ? Math.max(-95, Math.min(0, v)) : -95
+          );
+        }
         sendResponse({
           leftPeak: readPeak(analyserL, timeDataL),
           rightPeak: readPeak(analyserR, timeDataR),
           sampleRate: audioCtx ? audioCtx.sampleRate : 48000,
-          baseLatencyMs: audioCtx ? (audioCtx.baseLatency || 0) * 1000 : 0
+          baseLatencyMs: audioCtx ? (audioCtx.baseLatency || 0) * 1000 : 0,
+          spectrumDb
         });
         return;
       }

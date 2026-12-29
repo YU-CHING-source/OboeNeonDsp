@@ -89,6 +89,18 @@ object NativeDspBridge {
         return out
     }
 
+    fun computeSingleBandResponseDb(channel: Int, bandIndex: Int, freqsHz: FloatArray): FloatArray {
+        val out = FloatArray(freqsHz.size)
+        nativeComputeSingleBandResponseDb(channel, bandIndex, freqsHz, out)
+        return out
+    }
+
+    fun getSpectrumDb(binCount: Int = 64): FloatArray {
+        val out = FloatArray(binCount) { -90f }
+        nativeGetSpectrumDb(out)
+        return out
+    }
+
     fun getTelemetry(): EngineTelemetry {
         val arr = nativeGetTelemetry() ?: return EngineTelemetry()
         return EngineTelemetry(
@@ -139,5 +151,7 @@ object NativeDspBridge {
     private external fun nativeSetLimiterEnabled(enabled: Boolean)
     private external fun nativeSetTestSignalMode(mode: Int)
     private external fun nativeComputeResponseDb(channel: Int, freqsHz: FloatArray, outDb: FloatArray)
+    private external fun nativeComputeSingleBandResponseDb(channel: Int, bandIndex: Int, freqsHz: FloatArray, outDb: FloatArray)
+    private external fun nativeGetSpectrumDb(outBins: FloatArray)
     private external fun nativeGetTelemetry(): FloatArray?
 }

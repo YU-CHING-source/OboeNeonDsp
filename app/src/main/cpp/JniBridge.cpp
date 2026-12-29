@@ -109,6 +109,36 @@ Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeComputeResponseDb(
     if (db) env->ReleaseFloatArrayElements(outDb, db, 0);
 }
 
+JNIEXPORT void JNICALL
+Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeComputeSingleBandResponseDb(
+    JNIEnv* env, jobject /*thiz*/,
+    jint channel, jint bandIndex, jfloatArray freqsHz, jfloatArray outDb) {
+    if (!gEngine || !freqsHz || !outDb) return;
+    const jsize count = env->GetArrayLength(freqsHz);
+    if (count <= 0 || env->GetArrayLength(outDb) < count) return;
+
+    jfloat* freqs = env->GetFloatArrayElements(freqsHz, nullptr);
+    jfloat* db = env->GetFloatArrayElements(outDb, nullptr);
+    if (freqs && db) {
+        gEngine->dsp().computeSingleBandResponseDb(channel, bandIndex, freqs, db, count);
+    }
+    if (freqs) env->ReleaseFloatArrayElements(freqsHz, freqs, JNI_ABORT);
+    if (db) env->ReleaseFloatArrayElements(outDb, db, 0);
+}
+
+JNIEXPORT void JNICALL
+Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeGetSpectrumDb(
+    JNIEnv* env, jobject /*thiz*/, jfloatArray outBins) {
+    if (!gEngine || !outBins) return;
+    const jsize count = env->GetArrayLength(outBins);
+    if (count <= 0) return;
+    jfloat* bins = env->GetFloatArrayElements(outBins, nullptr);
+    if (bins) {
+        gEngine->dsp().copySpectrumDb(bins, count);
+        env->ReleaseFloatArrayElements(outBins, bins, 0);
+    }
+}
+
 /**
  * 回傳引擎即時遙測陣列 [sampleRate, framesPerBurst, bufferFrames, xruns, latencyMs,
  *                      isAAudio, isExclusive, isNeonActive, leftPeak, rightPeak]

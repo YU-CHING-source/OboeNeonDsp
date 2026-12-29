@@ -3,111 +3,129 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OboeNEON 16-Band IIR DSP</title>
+  <title>Oboe•Q16 DSP</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <div class="app">
-    <!-- 1. 標題與連線控制列 -->
-    <header class="card header-card">
-      <div class="row-between">
-        <div>
-          <div class="brand">OBOE NEON 16-BAND DSP</div>
-          <div id="tabStatusText" class="sub-text">點擊右側按鈕連線目前分頁（支援 YouTube / YT Music / Spotify）</div>
-        </div>
-        <button id="connectBtn" class="btn btn-primary">連線此分頁</button>
+    <!-- 頂部 Pro-Q 4 風格分頁與連線列 -->
+    <header class="topbar">
+      <div class="brand">Oboe<span class="gold">•Q16</span></div>
+      <div class="tab-switch">
+        <button class="tab-btn active" data-tab="eq">EQ</button>
+        <button class="tab-btn" data-tab="dsp">DSP</button>
+        <button id="openYtBtn" class="tab-btn yt-btn" title="開啟 YouTube 分頁">YouTube</button>
       </div>
-      <div class="telemetry-row">
-        <span id="engineBadge" class="badge badge-idle">STANDBY</span>
-        <span id="sampleRateText" class="mono">48.0 kHz</span>
-        <span id="latencyText" class="mono">延遲: -- ms</span>
-      </div>
-      <div class="meters">
-        <div class="meter-row">
-          <span class="meter-label cyan">L</span>
-          <div class="meter-track"><div id="meterL" class="meter-fill cyan-bg"></div></div>
-          <span id="meterLText" class="meter-db">-60.0 dB</span>
-        </div>
-        <div class="meter-row">
-          <span class="meter-label amber">R</span>
-          <div class="meter-track"><div id="meterR" class="meter-fill amber-bg"></div></div>
-          <span id="meterRText" class="meter-db">-60.0 dB</span>
-        </div>
-      </div>
+      <button id="connectBtn" class="btn btn-primary">連線分頁</button>
     </header>
 
-    <!-- 2. 即時對數頻響圖（支援滑鼠拖曳調整頻率與增益） -->
-    <section class="graph-wrap">
-      <canvas id="eqCanvas" width="420" height="160"></canvas>
-      <div class="graph-hint">可直接在圖表拖曳目前頻段節點（20Hz – 20kHz）</div>
-    </section>
+    <!-- EQ 主分頁（單畫面零捲動，FabFilter Pro-Q 4 風格） -->
+    <main id="eqPage" class="page">
+      <section class="graph-wrap">
+        <canvas id="eqCanvas" width="444" height="196"></canvas>
+        <div id="readoutPill" class="readout-pill">B1 · Lo-Shf · 25Hz · +0.0dB · Q 0.71</div>
+        <div class="range-tag">±24 dB</div>
+      </section>
 
-    <!-- 3. 聲道模式、Preamp、Bypass、Limiter 與預設組 -->
-    <section class="card controls-card">
-      <div class="chip-row" id="channelRow">
-        <button class="chip active" data-channel="linked">L+R 連動</button>
-        <button class="chip" data-channel="left">左聲道 (L)</button>
-        <button class="chip" data-channel="right">右聲道 (R)</button>
-        <div class="spacer"></div>
-        <button id="bypassBtn" class="chip chip-on">DSP 啟用</button>
-        <button id="limiterBtn" class="chip chip-on">軟限幅</button>
-      </div>
+      <!-- 16-Band 超精簡發光點選擇列 -->
+      <section id="bandStrip" class="band-strip"></section>
 
-      <div class="slider-row">
-        <div class="row-between">
-          <span class="label">Preamp 前級增益</span>
-          <span id="preampVal" class="mono val">+0.0 dB</span>
+      <!-- 6 種 IIR 濾波器類型選擇列 -->
+      <section id="filterTypeRow" class="filter-row"></section>
+
+      <!-- Pro-Q 4 弧形浮動旋鈕控制台 -->
+      <section class="knob-dock">
+        <div class="dock-top">
+          <div class="stepper">
+            <button id="prevBandBtn" class="mini-pill">◀</button>
+            <span id="bandTitle" class="mono band-title">Band 1/16</span>
+            <button id="nextBandBtn" class="mini-pill">▶</button>
+          </div>
+          <div class="dock-pills">
+            <button id="bandEnableBtn" class="mini-pill on">ON</button>
+            <button id="channelBtn" class="mini-pill">Stereo</button>
+            <button id="abBtn" class="mini-pill">A/B:A</button>
+          </div>
         </div>
-        <input id="preampSlider" type="range" min="-18" max="12" step="0.5" value="0" />
-      </div>
 
-      <div class="chip-row" id="presetRow">
-        <button class="chip preset-btn" data-preset="Flat">Flat 重置</button>
-        <button class="chip preset-btn" data-preset="Harman">Harman 曲線</button>
-        <button class="chip preset-btn" data-preset="StudioHPF">HPF/LPF/Notch</button>
-        <button class="chip preset-btn" data-preset="LR_Room">L/R 獨立駐波</button>
-      </div>
-    </section>
-
-    <!-- 4. 16-Band 頻段選擇網格 -->
-    <section class="band-grid" id="bandGrid"></section>
-
-    <!-- 5. 當前 Band 參數編輯卡 (6 種 IIR 濾波器) -->
-    <section class="card editor-card">
-      <div class="row-between">
-        <span id="editorTitle" class="editor-title">Band 1 參數設定</span>
-        <label class="switch-label">
-          <input id="bandEnabledChk" type="checkbox" checked />
-          <span id="bandEnabledText">啟用</span>
-        </label>
-      </div>
-
-      <div class="chip-row" id="filterTypeRow"></div>
-
-      <div class="slider-row">
-        <div class="row-between">
-          <span class="label">中心頻率</span>
-          <span id="freqVal" class="mono val">25.0 Hz</span>
+        <div class="knobs-row">
+          <div class="knob-slot">
+            <canvas id="knobFreq" class="knob-canvas" width="68" height="68"></canvas>
+            <div class="knob-lbl">FREQ</div>
+            <div id="freqVal" class="knob-val mono">25Hz</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobGain" class="knob-canvas knob-lg" width="84" height="84"></canvas>
+            <div class="knob-lbl">GAIN</div>
+            <div id="gainVal" class="knob-val mono gold">+0.0dB</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobQ" class="knob-canvas" width="68" height="68"></canvas>
+            <div class="knob-lbl">Q</div>
+            <div id="qVal" class="knob-val mono">0.71</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobOut" class="knob-canvas knob-sm" width="58" height="58"></canvas>
+            <div class="knob-lbl">OUT</div>
+            <div id="outVal" class="knob-val mono">+0.0dB</div>
+          </div>
         </div>
-        <input id="freqSlider" type="range" min="0" max="1" step="0.001" value="0" />
+
+        <div class="dock-bottom">
+          <div class="dock-pills">
+            <button id="bypassBtn" class="mini-pill on">ACTIVE</button>
+            <button id="limiterBtn" class="mini-pill gold-on">LIMIT ON</button>
+          </div>
+          <div class="dock-pills">
+            <button class="mini-pill preset-btn" data-preset="Flat">Flat</button>
+            <button class="mini-pill preset-btn" data-preset="Harman">Harman</button>
+            <button class="mini-pill preset-btn" data-preset="StudioHPF">Notch</button>
+            <button class="mini-pill preset-btn" data-preset="LR_Room">L/R</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- DSP 資訊與狀態分頁 -->
+    <main id="dspPage" class="page hidden">
+      <div class="info-card">
+        <div class="info-title">串流分頁連線狀態</div>
+        <div id="tabStatusText" class="info-desc">尚未連線分頁（請在 YouTube / YT Music / Spotify 網頁點右上角「連線分頁」）</div>
+        <div class="telemetry-grid">
+          <span id="sampleRateText" class="mono">48.0 kHz</span>
+          <span id="latencyText" class="mono green">延遲: -- ms</span>
+          <span class="mono cyan">32x Biquad SIMD</span>
+        </div>
       </div>
 
-      <div class="slider-row">
-        <div class="row-between">
-          <span class="label">品質因子 Q</span>
-          <span id="qVal" class="mono val">0.71</span>
+      <div class="info-card">
+        <div class="info-title">聲道獨立模式 (16-Band per Channel)</div>
+        <div class="dock-pills" id="channelModeGroup">
+          <button class="mini-pill" data-channel="linked">Stereo 連動</button>
+          <button class="mini-pill" data-channel="left">左聲道 (L)</button>
+          <button class="mini-pill" data-channel="right">右聲道 (R)</button>
         </div>
-        <input id="qSlider" type="range" min="0" max="1" step="0.001" value="0.5" />
       </div>
 
-      <div class="slider-row">
-        <div class="row-between">
-          <span id="gainLabel" class="label">增益 Gain</span>
-          <span id="gainVal" class="mono val">+0.0 dB</span>
+      <div class="info-card">
+        <div class="info-title">專業預設曲線</div>
+        <div class="dock-pills">
+          <button class="mini-pill preset-btn" data-preset="Flat">Flat 重置</button>
+          <button class="mini-pill preset-btn" data-preset="Harman">Harman 目標曲線</button>
+          <button class="mini-pill preset-btn" data-preset="StudioHPF">HPF / LPF / Notch</button>
+          <button class="mini-pill preset-btn" data-preset="LR_Room">L/R 獨立駐波校正</button>
         </div>
-        <input id="gainSlider" type="range" min="-18" max="18" step="0.1" value="0" />
       </div>
-    </section>
+
+      <div class="info-card">
+        <div class="info-title">操作提示 (Pro-Q 4 互動)</div>
+        <div class="info-desc">
+          • 直接在頻響圖點選 16 顆頻段節點並拖曳調整頻率與增益<br/>
+          • 上下拖曳旋鈕微調參數，雙擊旋鈕或圖表即可快速歸零<br/>
+          • 支援 YouTube / YT Music / Spotify Web 背景持續處理不中斷
+        </div>
+      </div>
+    </main>
   </div>
 
   <script type="module" src="popup.js"></script>

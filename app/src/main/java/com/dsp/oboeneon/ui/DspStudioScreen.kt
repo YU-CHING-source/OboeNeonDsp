@@ -2,31 +2,45 @@ package com.dsp.oboeneon.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.dsp.oboeneon.dsp.FilterType
 import com.dsp.oboeneon.dsp.TestSignalMode
 import com.dsp.oboeneon.streaming.StreamingPlayerManager
 import com.dsp.oboeneon.youtube.YouTubeWebPlayer
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlin.math.log10
 
+private val BgObsidian = Color(0xFF141519)
+private val SurfaceDock = Color(0xFF1B1D26)
+private val BorderSubtle = Color(0xFF2B2E3B)
+private val ProQGold = Color(0xFFF5B82E)
+private val ProQCyan = Color(0xFF38BDF8)
+
+/**
+ * FabFilter Pro-Q 4 單頁式手機介面：
+ * - 頂部多選項切換列：EQ | YouTube | DSP | 串流 + 即時延遲狀態
+ * - EQ 主分頁 100% 單畫面呈現（無需捲動）：大型觸控頻響圖 + 16 頻段快選 + 6 種濾波器 + Pro-Q 旋鈕控制台
+ * - YouTube 分頁於切換至 EQ 調音時在背景保持播放不中斷
+ */
 @Composable
 fun DspStudioScreen(
     viewModel: DspViewModel,
@@ -36,488 +50,722 @@ fun DspStudioScreen(
     onLaunchYouTubeApp: (packageName: String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
-    val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0F172A))
-            .verticalScroll(scrollState)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(BgObsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        // 1. 標題與 Oboe / ARM NEON 超低延遲遙測列
-        TelemetryHeader(state)
-
-        // 2. 即時 16-Band 對數頻響圖
-        FrequencyResponseGraph(
-            leftResponseDb = state.leftResponseDb,
-            rightResponseDb = state.rightResponseDb,
-            activeBand = state.activeBand,
-            channelMode = state.channelMode
-        )
-
-        // 2.5 YouTube / YouTube Music 專屬音效連線面板（支援官方 App 背景 DSP 與內建播放器）
-        YouTubeIntegrationPanel(
+        // 1. 頂部 Pro-Q 4 風格分頁列 (EQ / YouTube / DSP / 串流)
+        TopTabHeader(
             state = state,
-            onToggleSystemDsp = onToggleYouTubeSystemDsp,
-            onLaunchYouTubeApp = onLaunchYouTubeApp,
-            onToggleEmbeddedYouTube = viewModel::toggleEmbeddedYouTube
+            onSelectTab = viewModel::selectTab
         )
 
-        if (state.showEmbeddedYouTube) {
-            YouTubeWebPlayer(
-                leftBands = state.leftBands,
-                rightBands = state.rightBands,
-                preampDb = state.preampDb,
-                masterBypass = state.masterBypass,
-                limiterEnabled = state.limiterEnabled
-            )
-        }
+        // 2. 主畫面容器：YouTube WebView 掛載於底層，切換至 EQ 調音時音樂不中斷
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+        ) {
+            if (state.youtubeMounted) {
+                YouTubeTabPage(
+                    state = state,
+                    onToggleSystemDsp = onToggleYouTubeSystemDsp,
+                    onLaunchYouTubeApp = onLaunchYouTubeApp,
+                    onJumpToEq = { viewModel.selectTab(TopTab.EQ) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (state.selectedTab == TopTab.YOUTUBE) 2f else 0f)
+                )
+            }
 
-        // 3. 串流輸入源 & 測試訊號面板
-        StreamingSourcePanel(
-            state = state,
-            onUrlChange = viewModel::updateStreamUrl,
-            onPlayUrl = viewModel::playStreamUrl,
-            onTogglePlayPause = viewModel::toggleStreamPlayPause,
-            onTestSignalChange = viewModel::setTestSignalMode,
-            onStartCapture = onRequestExternalCapture,
-            onStopCapture = onStopExternalCapture
-        )
-
-        // 4. 聲道模式、Preamp、Limiter、Bypass 與預設組
-        GlobalControlPanel(
-            state = state,
-            onChannelMode = viewModel::selectChannelMode,
-            onPreampChange = viewModel::setPreampDb,
-            onToggleBypass = viewModel::toggleMasterBypass,
-            onToggleLimiter = viewModel::toggleLimiter,
-            onApplyPreset = viewModel::applyPreset
-        )
-
-        // 5. 16-Band 頻段選擇條
-        val bands = if (state.channelMode == ChannelMode.RIGHT) state.rightBands else state.leftBands
-        Text(
-            text = "16-Band IIR (${state.channelMode.label})",
-            color = Color(0xFFE2E8F0),
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(bands) { band ->
-                val selected = band.index == state.selectedBandIndex
-                FilterChip(
-                    selected = selected,
-                    onClick = { viewModel.selectBand(band.index) },
-                    label = {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("B${band.index + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text(formatFreqShort(band.frequencyHz), fontSize = 10.sp)
-                            Text(band.type.shortLabel, fontSize = 9.sp, color = Color(0xFF94A3B8))
-                        }
+            if (state.selectedTab != TopTab.YOUTUBE) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(BgObsidian)
+                        .zIndex(1f)
+                ) {
+                    when (state.selectedTab) {
+                        TopTab.EQ -> ProQMainEqPage(state = state, viewModel = viewModel)
+                        TopTab.DSP -> DspControlPage(
+                            state = state,
+                            viewModel = viewModel,
+                            onRequestExternalCapture = onRequestExternalCapture,
+                            onStopExternalCapture = onStopExternalCapture,
+                            onToggleYouTubeSystemDsp = onToggleYouTubeSystemDsp,
+                            onLaunchYouTubeApp = onLaunchYouTubeApp
+                        )
+                        TopTab.STREAM -> StreamingPage(state = state, viewModel = viewModel)
+                        TopTab.YOUTUBE -> Unit
                     }
-                )
+                }
             }
         }
-
-        // 6. 選中 Band 詳細濾波器參數編輯卡 (6 種 IIR 濾波器)
-        BandEditorCard(
-            band = state.activeBand,
-            onUpdate = viewModel::updateActiveBand
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun TelemetryHeader(state: DspUiState) {
+private fun TopTabHeader(
+    state: DspUiState,
+    onSelectTab: (TopTab) -> Unit
+) {
     val tel = state.telemetry
-    val latencyColor = if (tel.latencyMillis in 0.1f..10.0f) Color(0xFF10B981) else Color(0xFFF59E0B)
-    val apiLabel = if (tel.isAAudio) {
-        if (tel.isExclusive) "AAudio Excl" else "AAudio Shared"
-    } else "OpenSL ES"
+    val latColor = if (tel.latencyMillis in 0.1f..10.0f) Color(0xFF4ADE80) else ProQGold
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .background(Color(0xFF191B22))
+            .border(width = 0.5.dp, color = BorderSubtle)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        // Pro-Q4 風格品牌標誌
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "OBOE NEON 16-BAND DSP",
-                color = Color(0xFFF8FAFC),
+                text = "Oboe",
+                color = Color(0xFFCBD5E1),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Light,
+                fontFamily = FontFamily.SansSerif
+            )
+            Text(
+                text = "•Q16",
+                color = ProQGold,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 15.sp,
-                fontFamily = FontFamily.Monospace
-            )
-            Text(
-                text = if (tel.isNeonActive) "ARM NEON SIMD ON" else "SCALAR FALLBACK",
-                color = if (tel.isNeonActive) Color(0xFF38BDF8) else Color(0xFFF59E0B),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
         }
 
+        // 頂部多選項切換頁籤
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .weight(1f)
+                .background(Color(0xFF111218), RoundedCornerShape(8.dp))
+                .padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text("$apiLabel | ${tel.sampleRate / 1000.0}kHz", color = Color(0xFFCBD5E1), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-            Text("延遲: ${String.format("%.1f", tel.latencyMillis)} ms", color = latencyColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            Text("Burst:${tel.framesPerBurst} XRun:${tel.xRunCount}", color = Color(0xFF94A3B8), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            TopTab.entries.forEach { tab ->
+                val selected = state.selectedTab == tab
+                val accent = if (tab == TopTab.YOUTUBE) Color(0xFFEF4444) else ProQGold
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) accent.copy(alpha = 0.7f) else Color.Transparent,
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                        .clickable { onSelectTab(tab) }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = if (selected) Color.White else Color(0xFF8C92A4),
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
         }
 
-        // L / R 即時電平表
-        PeakMeterBar("L", tel.leftPeak, Color(0xFF38BDF8))
-        PeakMeterBar("R", tel.rightPeak, Color(0xFFF59E0B))
-    }
-}
-
-@Composable
-private fun PeakMeterBar(label: String, peakLinear: Float, color: Color) {
-    val db = if (peakLinear > 1e-5f) (20f * log10(peakLinear)).coerceIn(-60f, 0f) else -60f
-    val progress = ((db + 60f) / 60f).coerceIn(0f, 1f)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier.weight(1f).height(6.dp),
-            color = if (db > -1.5f) Color(0xFFEF4444) else color,
-            trackColor = Color(0xFF0F172A)
-        )
-        Text("${String.format("%5.1f", db)} dB", color = Color(0xFF94A3B8), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-    }
-}
-
-@Composable
-private fun YouTubeIntegrationPanel(
-    state: DspUiState,
-    onToggleSystemDsp: (enable: Boolean, useGlobalMix: Boolean) -> Unit,
-    onLaunchYouTubeApp: (packageName: String) -> Unit,
-    onToggleEmbeddedYouTube: () -> Unit
-) {
-    val yt = state.youTubeSession
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-            .border(
-                1.dp,
-                if (yt.enabled || state.showEmbeddedYouTube) Color(0xFFEF4444) else Color(0xFF334155),
-                RoundedCornerShape(12.dp)
-            )
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        // 即時延遲與 NEON 微型狀態膠囊
+        Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = "YouTube / YT Music 音效連線",
-                color = Color(0xFFF8FAFC),
+                text = "${String.format("%.1f", tel.latencyMillis)}ms",
+                color = latColor,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
+                fontFamily = FontFamily.Monospace
             )
             Text(
-                text = if (yt.enabled) "已連線" else "待命",
-                color = if (yt.enabled) Color(0xFF10B981) else Color(0xFF94A3B8),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Text(
-            text = "${yt.statusMessage} (${yt.activeAppName})",
-            color = Color(0xFFCBD5E1),
-            fontSize = 11.sp
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { onToggleSystemDsp(!yt.enabled, yt.useGlobalMix) },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (yt.enabled) Color(0xFFDC2626) else Color(0xFFEF4444)
-                )
-            ) {
-                Text(
-                    if (yt.enabled) "關閉官方 YouTube DSP" else "啟用官方 YouTube DSP",
-                    fontSize = 12.sp
-                )
-            }
-
-            OutlinedButton(onClick = onToggleEmbeddedYouTube) {
-                Text(
-                    if (state.showEmbeddedYouTube) "收合內建 YT" else "內建 YT 播放器",
-                    fontSize = 12.sp
-                )
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-                selected = yt.useGlobalMix,
-                onClick = { onToggleSystemDsp(yt.enabled, true) },
-                label = { Text("全域混音(推薦)", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = !yt.useGlobalMix,
-                onClick = { onToggleSystemDsp(yt.enabled, false) },
-                label = { Text("僅追蹤 Session", fontSize = 11.sp) }
-            )
-            AssistChip(
-                onClick = {
-                    if (!yt.enabled) onToggleSystemDsp(true, true)
-                    onLaunchYouTubeApp("com.google.android.youtube")
-                },
-                label = { Text("開啟 YouTube", fontSize = 11.sp) }
-            )
-            AssistChip(
-                onClick = {
-                    if (!yt.enabled) onToggleSystemDsp(true, true)
-                    onLaunchYouTubeApp("com.google.android.apps.youtube.music")
-                },
-                label = { Text("YT Music", fontSize = 11.sp) }
+                text = if (tel.isNeonActive) "NEON" else "CPU",
+                color = if (tel.isNeonActive) ProQCyan else Color(0xFF94A3B8),
+                fontSize = 8.sp,
+                fontFamily = FontFamily.Monospace
             )
         }
     }
 }
 
+/**
+ * 單畫面 Pro-Q 4 主 EQ 介面（零捲動，一屏掌控 16 頻段與全部 6 種濾波器）
+ */
 @Composable
-private fun StreamingSourcePanel(
+private fun ProQMainEqPage(
     state: DspUiState,
-    onUrlChange: (String) -> Unit,
-    onPlayUrl: (String) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onTestSignalChange: (TestSignalMode) -> Unit,
-    onStartCapture: () -> Unit,
-    onStopCapture: () -> Unit
+    viewModel: DspViewModel
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text("串流來源 / 外部 App 擷取 (${state.streamStatus})", color = Color(0xFFE2E8F0), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    val active = state.activeBand
+    val activeColor = bandColorFor(active.index)
 
-        OutlinedTextField(
-            value = state.streamUrl,
-            onValueChange = onUrlChange,
-            singleLine = true,
-            label = { Text("HLS / DASH / FLAC / Icecast URL", fontSize = 11.sp) },
-            modifier = Modifier.fillMaxWidth(),
-            textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 12.sp)
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onPlayUrl(state.streamUrl) }, modifier = Modifier.weight(1f)) {
-                Text("連線串流", fontSize = 12.sp)
-            }
-            OutlinedButton(onClick = onTogglePlayPause) {
-                Text(if (state.isStreamPlaying) "暫停" else "播放", fontSize = 12.sp)
-            }
-            Button(
-                onClick = { if (state.isCapturingExternal) onStopCapture() else onStartCapture() },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.isCapturingExternal) Color(0xFFDC2626) else Color(0xFF0284C7)
-                )
-            ) {
-                Text(if (state.isCapturingExternal) "停止擷取" else "擷取外部App", fontSize = 12.sp)
-            }
-        }
-
-        // 快速串流電台預設
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(StreamingPlayerManager.BUILTIN_STREAMS) { preset ->
-                AssistChip(
-                    onClick = { onPlayUrl(preset.url) },
-                    label = { Text(preset.title, fontSize = 11.sp) }
-                )
-            }
-        }
-
-        // 內建測試訊號（免網路即時試聽 6 種濾波器）
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(TestSignalMode.entries) { mode ->
-                FilterChip(
-                    selected = state.testSignalMode == mode,
-                    onClick = { onTestSignalChange(mode) },
-                    label = { Text(mode.label, fontSize = 11.sp) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GlobalControlPanel(
-    state: DspUiState,
-    onChannelMode: (ChannelMode) -> Unit,
-    onPreampChange: (Float) -> Unit,
-    onToggleBypass: () -> Unit,
-    onToggleLimiter: () -> Unit,
-    onApplyPreset: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChannelMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = state.channelMode == mode,
-                    onClick = { onChannelMode(mode) },
-                    label = { Text(mode.label, fontSize = 11.sp) }
-                )
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = !state.masterBypass,
-                onClick = onToggleBypass,
-                label = { Text(if (state.masterBypass) "DSP 已旁通" else "DSP 啟用中", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = state.limiterEnabled,
-                onClick = onToggleLimiter,
-                label = { Text("NEON 軟限幅", fontSize = 11.sp) }
-            )
-        }
-
-        Text(
-            "Preamp 前級增益: ${String.format("%+.1f", state.preampDb)} dB",
-            color = Color(0xFFCBD5E1),
-            fontSize = 12.sp
-        )
-        Slider(
-            value = state.preampDb,
-            onValueChange = onPreampChange,
-            valueRange = -18f..12f
-        )
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val presets = listOf(
-                "Flat" to "Flat 重置",
-                "Harman" to "Harman 目標曲線",
-                "StudioHPF" to "HPF/LPF/Notch 示範",
-                "LR_Room" to "L/R 獨立駐波校正"
-            )
-            items(presets) { (id, title) ->
-                AssistChip(
-                    onClick = { onApplyPreset(id) },
-                    label = { Text(title, fontSize = 11.sp) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BandEditorCard(
-    band: com.dsp.oboeneon.dsp.BandConfig,
-    onUpdate: ((com.dsp.oboeneon.dsp.BandConfig) -> com.dsp.oboeneon.dsp.BandConfig) -> Unit
-) {
-    // 使用對數刻度滑桿控制頻率 (20Hz ~ 20kHz) 與 Q 值 (0.1 ~ 16.0)，操作手感與專業 DAW 一致
     val minLogF = ln(20.0)
     val maxLogF = ln(20000.0)
-    val freqSliderPos = ((ln(band.frequencyHz.coerceIn(20f, 20000f).toDouble()) - minLogF) / (maxLogF - minLogF)).toFloat()
+    val freqNorm = ((ln(active.frequencyHz.coerceIn(20f, 20000f).toDouble()) - minLogF) / (maxLogF - minLogF)).toFloat()
 
     val minLogQ = ln(0.1)
     val maxLogQ = ln(16.0)
-    val qSliderPos = ((ln(band.q.coerceIn(0.1f, 16f).toDouble()) - minLogQ) / (maxLogQ - minLogQ)).toFloat()
+    val qNorm = ((ln(active.q.coerceIn(0.1f, 16f).toDouble()) - minLogQ) / (maxLogQ - minLogQ)).toFloat()
+
+    val gainNorm = ((active.gainDb.coerceIn(-18f, 18f) + 18f) / 36f)
+    val preampNorm = ((state.preampDb.coerceIn(-18f, 12f) + 18f) / 30f)
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // 1. 大型 Pro-Q 4 觸控互動頻響圖 (佔畫面約 52%)
+        FrequencyResponseGraph(
+            leftResponseDb = state.leftResponseDb,
+            rightResponseDb = state.rightResponseDb,
+            activeBandResponseDb = state.activeBandResponseDb,
+            spectrumDb = state.spectrumDb,
+            bands = state.activeBands,
+            activeBand = active,
+            channelMode = state.channelMode,
+            leftPeak = state.telemetry.leftPeak,
+            rightPeak = state.telemetry.rightPeak,
+            sampleRate = state.telemetry.sampleRate,
+            onSelectBand = viewModel::selectBand,
+            onDragActiveBand = { hz, gain ->
+                viewModel.updateActiveBand { b ->
+                    b.copy(
+                        frequencyHz = hz,
+                        gainDb = if (b.type.usesGain) gain else b.gainDb
+                    )
+                }
+            },
+            onResetActiveBandGain = {
+                viewModel.updateActiveBand { it.copy(gainDb = 0f) }
+            },
+            modifier = Modifier.weight(1.15f)
+        )
+
+        // 2. 16-Band 超精簡發光圓點選擇條 (單排橫向，一指快速切換)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SurfaceDock, RoundedCornerShape(8.dp))
+                .border(0.5.dp, BorderSubtle, RoundedCornerShape(8.dp))
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Band ${band.index + 1} 參數設定",
-                color = Color(0xFFF8FAFC),
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
+            state.activeBands.forEach { b ->
+                val isSel = b.index == state.selectedBandIndex
+                val c = bandColorFor(b.index)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                        .padding(horizontal = 1.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (isSel) c.copy(alpha = 0.28f) else Color.Transparent)
+                        .border(
+                            width = if (isSel) 1.dp else 0.dp,
+                            color = if (isSel) c else Color.Transparent,
+                            shape = RoundedCornerShape(5.dp)
+                        )
+                        .clickable { viewModel.selectBand(b.index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "${b.index + 1}",
+                            color = if (isSel) Color.White else if (b.enabled) Color(0xFF94A3B8) else Color(0xFF475569),
+                            fontSize = 9.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (!b.enabled) Color(0xFF334155)
+                                    else if (kotlin.math.abs(b.gainDb) > 0.2f || !b.type.usesGain) c
+                                    else c.copy(alpha = 0.35f)
+                                )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. 6 種濾波器類型選擇列 (Peak / Lo-Shf / Hi-Shf / LPF / HPF / Notch)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            FilterType.entries.forEach { type ->
+                val sel = active.type == type
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (sel) activeColor.copy(alpha = 0.24f) else SurfaceDock)
+                        .border(
+                            1.dp,
+                            if (sel) activeColor else BorderSubtle,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { viewModel.updateActiveBand { it.copy(type = type) } }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = type.shortLabel,
+                        color = if (sel) Color.White else Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        // 4. Pro-Q 4 經典弧形浮動旋鈕控制台 (FREQ / 中央大 GAIN / Q / PREAMP + 底部快捷列)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    brush = Brush.verticalGradient(listOf(Color(0xFF212430), Color(0xFF161820))),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .border(1.dp, Color(0xFF323646), RoundedCornerShape(14.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // 控制台頂列：< B1/16 > + 單頻段開關 + Stereo/L/R + A/B 比較
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniPillButton("◀") { viewModel.stepBand(-1) }
+                    Text(
+                        text = "Band ${active.index + 1}/16",
+                        color = activeColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    MiniPillButton("▶") { viewModel.stepBand(1) }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    MiniPillButton(
+                        text = if (active.enabled) "ON" else "OFF",
+                        active = active.enabled,
+                        activeColor = Color(0xFF4ADE80)
+                    ) {
+                        viewModel.updateActiveBand { it.copy(enabled = !it.enabled) }
+                    }
+                    MiniPillButton(
+                        text = state.channelMode.shortLabel,
+                        active = state.channelMode != ChannelMode.LINKED,
+                        activeColor = if (state.channelMode == ChannelMode.RIGHT) ProQCyan else ProQGold
+                    ) {
+                        viewModel.cycleChannelMode()
+                    }
+                    MiniPillButton(
+                        text = "A/B:${state.activeAbSlot}",
+                        active = state.activeAbSlot == "B",
+                        activeColor = ProQGold
+                    ) {
+                        viewModel.toggleAbSlot()
+                    }
+                }
+            }
+
+            // 核心 4 旋鈕列：FREQ | 大 GAIN | Q | PREAMP
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProQKnob(
+                    label = "FREQ",
+                    valueText = formatFreqCompact(active.frequencyHz),
+                    normalizedValue = freqNorm,
+                    accentColor = activeColor,
+                    knobSize = 62.dp,
+                    onValueChange = { pos ->
+                        val hz = exp(minLogF + pos * (maxLogF - minLogF)).toFloat()
+                        viewModel.updateActiveBand { it.copy(frequencyHz = hz) }
+                    },
+                    onDoubleTapReset = {
+                        val defHz = com.dsp.oboeneon.dsp.NativeDspBridge.DEFAULT_FREQS[active.index]
+                        viewModel.updateActiveBand { it.copy(frequencyHz = defHz) }
+                    }
+                )
+
+                ProQKnob(
+                    label = "GAIN",
+                    valueText = if (active.type.usesGain) String.format("%+.1fdB", active.gainDb) else "--",
+                    normalizedValue = gainNorm,
+                    accentColor = ProQGold,
+                    knobSize = 78.dp,
+                    centerZero = true,
+                    enabled = active.type.usesGain,
+                    onValueChange = { pos ->
+                        val g = (pos * 36f) - 18f
+                        viewModel.updateActiveBand { it.copy(gainDb = g) }
+                    },
+                    onDoubleTapReset = {
+                        viewModel.updateActiveBand { it.copy(gainDb = 0f) }
+                    }
+                )
+
+                ProQKnob(
+                    label = "Q",
+                    valueText = String.format("%.2f", active.q),
+                    normalizedValue = qNorm,
+                    accentColor = ProQCyan,
+                    knobSize = 62.dp,
+                    onValueChange = { pos ->
+                        val qVal = exp(minLogQ + pos * (maxLogQ - minLogQ)).toFloat()
+                        viewModel.updateActiveBand { it.copy(q = qVal) }
+                    },
+                    onDoubleTapReset = {
+                        viewModel.updateActiveBand { it.copy(q = 1.414f) }
+                    }
+                )
+
+                ProQKnob(
+                    label = "OUT",
+                    valueText = String.format("%+.1fdB", state.preampDb),
+                    normalizedValue = preampNorm,
+                    accentColor = Color(0xFF4ADE80),
+                    knobSize = 54.dp,
+                    centerZero = false,
+                    onValueChange = { pos ->
+                        viewModel.setPreampDb((pos * 30f) - 18f)
+                    },
+                    onDoubleTapReset = {
+                        viewModel.setPreampDb(0f)
+                    }
+                )
+            }
+
+            // 底部超精簡 Pro-Q 狀態列：Bypass / Limiter / 預設快速切換
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    MiniPillButton(
+                        text = if (state.masterBypass) "BYPASS" else "ACTIVE",
+                        active = !state.masterBypass,
+                        activeColor = if (state.masterBypass) Color(0xFFEF4444) else Color(0xFF4ADE80)
+                    ) { viewModel.toggleMasterBypass() }
+
+                    MiniPillButton(
+                        text = if (state.limiterEnabled) "LIMIT ON" else "LIMIT OFF",
+                        active = state.limiterEnabled,
+                        activeColor = ProQGold
+                    ) { viewModel.toggleLimiter() }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MiniPillButton("Flat") { viewModel.applyPreset("Flat") }
+                    MiniPillButton("Harman") { viewModel.applyPreset("Harman") }
+                    MiniPillButton("L/R") { viewModel.applyPreset("LR_Room") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * YouTube 專屬分頁（可切換官方背景 DSP 或直接內建播放，切回 EQ 時音樂持續不中斷）
+ */
+@Composable
+private fun YouTubeTabPage(
+    state: DspUiState,
+    onToggleSystemDsp: (enable: Boolean, useGlobalMix: Boolean) -> Unit,
+    onLaunchYouTubeApp: (packageName: String) -> Unit,
+    onJumpToEq: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val yt = state.youTubeSession
+    Column(
+        modifier = modifier
+            .background(BgObsidian)
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SurfaceDock, RoundedCornerShape(8.dp))
+                .border(0.5.dp, BorderSubtle, RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                MiniPillButton(
+                    text = if (yt.enabled) "官方YT DSP:開" else "官方YT DSP:關",
+                    active = yt.enabled,
+                    activeColor = Color(0xFF4ADE80)
+                ) { onToggleSystemDsp(!yt.enabled, yt.useGlobalMix) }
+
+                MiniPillButton("開官方YT") {
+                    if (!yt.enabled) onToggleSystemDsp(true, true)
+                    onLaunchYouTubeApp("com.google.android.youtube")
+                }
+                MiniPillButton("YT Music") {
+                    if (!yt.enabled) onToggleSystemDsp(true, true)
+                    onLaunchYouTubeApp("com.google.android.apps.youtube.music")
+                }
+            }
+
+            MiniPillButton(
+                text = "回 EQ 調音",
+                active = true,
+                activeColor = ProQGold,
+                onClick = onJumpToEq
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (band.enabled) "啟用" else "旁通", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                Spacer(modifier = Modifier.width(6.dp))
-                Switch(
-                    checked = band.enabled,
-                    onCheckedChange = { checked -> onUpdate { it.copy(enabled = checked) } }
-                )
-            }
         }
 
-        // 6 種 IIR 濾波器類型切換：Peaking, Lo-shelf, Hi-shelf, LPF, HPF, Notch
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(FilterType.entries) { type ->
-                FilterChip(
-                    selected = band.type == type,
-                    onClick = { onUpdate { it.copy(type = type) } },
-                    label = { Text(type.shortLabel, fontSize = 12.sp) }
-                )
-            }
-        }
-
-        Text("中心頻率: ${formatFreqDetailed(band.frequencyHz)}", color = Color(0xFFCBD5E1), fontSize = 12.sp)
-        Slider(
-            value = freqSliderPos,
-            onValueChange = { pos ->
-                val hz = exp(minLogF + pos * (maxLogF - minLogF)).toFloat()
-                onUpdate { it.copy(frequencyHz = hz) }
-            }
-        )
-
-        Text("品質因子 Q: ${String.format("%.2f", band.q)}", color = Color(0xFFCBD5E1), fontSize = 12.sp)
-        Slider(
-            value = qSliderPos,
-            onValueChange = { pos ->
-                val qVal = exp(minLogQ + pos * (maxLogQ - minLogQ)).toFloat()
-                onUpdate { it.copy(q = qVal) }
-            }
-        )
-
-        val gainLabel = if (band.type.usesGain) {
-            "增益 Gain: ${String.format("%+.1f", band.gainDb)} dB"
-        } else {
-            "增益 Gain: 不適用於 ${band.type.shortLabel}"
-        }
-        Text(gainLabel, color = if (band.type.usesGain) Color(0xFFCBD5E1) else Color(0xFF64748B), fontSize = 12.sp)
-        Slider(
-            value = band.gainDb,
-            enabled = band.type.usesGain,
-            onValueChange = { g -> onUpdate { it.copy(gainDb = g) } },
-            valueRange = -18f..18f
+        // 全高度內建 YouTube 播放器（支援登入與即時 16-Band IIR 同步）
+        YouTubeWebPlayer(
+            leftBands = state.leftBands,
+            rightBands = state.rightBands,
+            preampDb = state.preampDb,
+            masterBypass = state.masterBypass,
+            limiterEnabled = state.limiterEnabled,
+            modifier = Modifier.weight(1f)
         )
     }
 }
 
-private fun formatFreqShort(hz: Float): String =
-    if (hz >= 1000f) String.format("%.1fk", hz / 1000f) else "${hz.toInt()}"
+/**
+ * DSP 引擎、系統 Session、外部擷取與測試訊號分頁（單頁免捲動）
+ */
+@Composable
+private fun DspControlPage(
+    state: DspUiState,
+    viewModel: DspViewModel,
+    onRequestExternalCapture: () -> Unit,
+    onStopExternalCapture: () -> Unit,
+    onToggleYouTubeSystemDsp: (enable: Boolean, useGlobalMix: Boolean) -> Unit,
+    onLaunchYouTubeApp: (packageName: String) -> Unit
+) {
+    val tel = state.telemetry
+    val yt = state.youTubeSession
 
-private fun formatFreqDetailed(hz: Float): String =
-    if (hz >= 1000f) String.format("%.2f kHz", hz / 1000f) else String.format("%.1f Hz", hz)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // 1. Google Oboe + ARM NEON 引擎狀態
+        StudioCard("Google Oboe + ARM NEON 引擎遙測") {
+            val apiName = if (tel.isAAudio) {
+                if (tel.isExclusive) "AAudio Exclusive" else "AAudio Shared"
+            } else "OpenSL ES"
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("$apiName · ${tel.sampleRate / 1000.0}kHz", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    text = if (tel.isNeonActive) "ARM NEON SIMD ON" else "SCALAR",
+                    color = if (tel.isNeonActive) ProQCyan else ProQGold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("即時延遲: ${String.format("%.2f", tel.latencyMillis)} ms", color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                Text("Burst: ${tel.framesPerBurst} · Buf: ${tel.bufferSizeFrames} · XRun: ${tel.xRunCount}", color = Color(0xFF94A3B8), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+
+        // 2. 官方 YouTube / YT Music 系統級背景 DSP
+        StudioCard("官方 YouTube / 串流 App 背景 DSP (免 Root)") {
+            Text(yt.statusMessage, color = Color(0xFFCBD5E1), fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = { onToggleYouTubeSystemDsp(!yt.enabled, yt.useGlobalMix) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (yt.enabled) Color(0xFFDC2626) else Color(0xFFEF4444)
+                    )
+                ) {
+                    Text(if (yt.enabled) "停用系統 DSP" else "啟用系統 DSP", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { onLaunchYouTubeApp("com.google.android.youtube") }) {
+                    Text("YouTube", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { onLaunchYouTubeApp("com.google.android.apps.youtube.music") }) {
+                    Text("YT Music", fontSize = 12.sp)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MiniPillButton("全域混音(推薦)", yt.useGlobalMix, ProQGold) { onToggleYouTubeSystemDsp(yt.enabled, true) }
+                MiniPillButton("僅追蹤 Session", !yt.useGlobalMix, ProQCyan) { onToggleYouTubeSystemDsp(yt.enabled, false) }
+                MiniPillButton(
+                    text = if (state.isCapturingExternal) "停止擷取" else "PlaybackCapture 擷取",
+                    active = state.isCapturingExternal,
+                    activeColor = Color(0xFFEF4444)
+                ) {
+                    if (state.isCapturingExternal) onStopExternalCapture() else onRequestExternalCapture()
+                }
+            }
+        }
+
+        // 3. 專業預設曲線 & A/B 比對
+        StudioCard("預設曲線與 A/B 比較 (目前: Slot ${state.activeAbSlot})") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MiniPillButton("Flat 重置") { viewModel.applyPreset("Flat") }
+                MiniPillButton("Harman 目標") { viewModel.applyPreset("Harman") }
+                MiniPillButton("HPF/LPF/Notch") { viewModel.applyPreset("StudioHPF") }
+                MiniPillButton("L/R 獨立駐波") { viewModel.applyPreset("LR_Room") }
+            }
+        }
+
+        // 4. 內建測試訊號產生器（免網路即時驗收 6 種 IIR 濾波器）
+        StudioCard("內建測試訊號 (直接經由 Oboe NEON 輸出)") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TestSignalMode.entries.forEach { mode ->
+                    MiniPillButton(
+                        text = mode.label,
+                        active = state.testSignalMode == mode,
+                        activeColor = ProQGold
+                    ) { viewModel.setTestSignalMode(mode) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 直連無損串流分頁 (ExoPlayer HLS / DASH / FLAC / Icecast -> Oboe NEON)
+ */
+@Composable
+private fun StreamingPage(
+    state: DspUiState,
+    viewModel: DspViewModel
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        StudioCard("Hi-Res 串流播放器 (${state.streamStatus})") {
+            OutlinedTextField(
+                value = state.streamUrl,
+                onValueChange = viewModel::updateStreamUrl,
+                singleLine = true,
+                label = { Text("HLS / DASH / FLAC / Icecast URL", fontSize = 11.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 12.sp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { viewModel.playStreamUrl(state.streamUrl) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = ProQGold, contentColor = Color.Black)
+                ) {
+                    Text("連線播放 (Oboe NEON)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = viewModel::toggleStreamPlayPause) {
+                    Text(if (state.isStreamPlaying) "暫停" else "播放", fontSize = 12.sp)
+                }
+            }
+        }
+
+        StudioCard("內建高音質串流測試電台") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StreamingPlayerManager.BUILTIN_STREAMS.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF13151C))
+                            .border(0.5.dp, BorderSubtle, RoundedCornerShape(8.dp))
+                            .clickable { viewModel.playStreamUrl(preset.url) }
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(preset.title, color = Color(0xFFF8FAFC), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(preset.subtitle, color = Color(0xFF94A3B8), fontSize = 10.sp)
+                        }
+                        Text("▶ 播放", color = ProQGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceDock, RoundedCornerShape(10.dp))
+            .border(0.5.dp, BorderSubtle, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, color = ProQGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun MiniPillButton(
+    text: String,
+    active: Boolean = false,
+    activeColor: Color = ProQGold,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (active) activeColor.copy(alpha = 0.22f) else Color(0xFF121318))
+            .border(
+                1.dp,
+                if (active) activeColor.copy(alpha = 0.8f) else BorderSubtle,
+                RoundedCornerShape(6.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (active) Color.White else Color(0xFF94A3B8),
+            fontSize = 10.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+private fun formatFreqCompact(hz: Float): String =
+    if (hz >= 1000f) String.format("%.2fk", hz / 1000f) else String.format("%.0fHz", hz)

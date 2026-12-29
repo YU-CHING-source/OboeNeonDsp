@@ -21,17 +21,33 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 
-enum class ChannelMode(val label: String) {
-    LINKED("L+R 連動"),
-    LEFT("左聲道 (L)"),
-    RIGHT("右聲道 (R)")
+enum class TopTab(val label: String) {
+    EQ("EQ"),
+    YOUTUBE("YouTube"),
+    DSP("DSP"),
+    STREAM("串流")
 }
 
+enum class ChannelMode(val label: String, val shortLabel: String) {
+    LINKED("L+R 連動", "Stereo"),
+    LEFT("左聲道 (L)", "Left"),
+    RIGHT("右聲道 (R)", "Right")
+}
+
+private data class EqSlotSnapshot(
+    val leftBands: List<BandConfig>,
+    val rightBands: List<BandConfig>,
+    val preampDb: Float
+)
+
 data class DspUiState(
+    val selectedTab: TopTab = TopTab.EQ,
+    val youtubeMounted: Boolean = false,
+    val activeAbSlot: String = "A",
     val engineRunning: Boolean = false,
     val telemetry: EngineTelemetry = EngineTelemetry(),
     val channelMode: ChannelMode = ChannelMode.LINKED,
-    val selectedBandIndex: Int = 0,
+    val selectedBandIndex: Int = 2,
     val leftBands: List<BandConfig> = NativeDspBridge.createDefaultBands(),
     val rightBands: List<BandConfig> = NativeDspBridge.createDefaultBands(),
     val preampDb: Float = 0f,
@@ -43,22 +59,21 @@ data class DspUiState(
     val streamStatus: String = "待命",
     val isCapturingExternal: Boolean = false,
     val youTubeSession: YouTubeSessionState = YouTubeSessionState(),
-    val showEmbeddedYouTube: Boolean = false,
     val leftResponseDb: FloatArray = FloatArray(GRAPH_POINTS),
-    val rightResponseDb: FloatArray = FloatArray(GRAPH_POINTS)
+    val rightResponseDb: FloatArray = FloatArray(GRAPH_POINTS),
+    val activeBandResponseDb: FloatArray = FloatArray(GRAPH_POINTS),
+    val spectrumDb: FloatArray = FloatArray(64) { -90f }
 ) {
+    val activeBands: List<BandConfig>
+        get() = if (channelMode == ChannelMode.RIGHT) rightBands else leftBands
+
     val activeBand: BandConfig
-        get() = if (channelMode == ChannelMode.RIGHT) {
-            rightBands[selectedBandIndex]
-        } else {
-            leftBands[selectedBandIndex]
-        }
+        get() = activeBands[selectedBandIndex]
 
     companion object {
         const val GRAPH_POINTS = 160
 
         val GRAPH_FREQS_HZ: FloatArray = FloatArray(GRAPH_POINTS) { i ->
-            // 對數座標：20 Hz -> 20,000 Hz
             val t = i.toDouble() / (GRAPH_POINTS - 1).toDouble()
             (20.0 * (20000.0 / 20.0).pow(t)).toFloat()
         }
@@ -71,6 +86,17 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<DspUiState> = _uiState.asStateFlow()
 
     private val streamingManager = StreamingPlayerManager(application.applicationContext)
+
+    private var slotA = EqSlotSnapshot(
+        NativeDspBridge.createDefaultBands(),
+        NativeDspBridge.createDefaultBands(),
+        0f
+    )
+    private var slotB = EqSlotSnapshot(
+        NativeDspBridge.createDefaultBands(),
+        NativeDspBridge.createDefaultBands(),
+        0f
+    )
 
     init {
         val started = NativeDspBridge.startEngine()
@@ -90,27 +116,83 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 15Hz 輕量輪詢引擎遙測 (延遲 ms、XRun、L/R Peak 電平)
+        // 20Hz 輕量輪詢引擎遙測 (延遲 ms、XRun、L/R Peak 電平、64-bin FFT 即時頻譜)
         viewModelScope.launch {
             while (isActive) {
                 val tel = NativeDspBridge.getTelemetry()
+                val spec = NativeDspBridge.getSpectrumDb(64)
                 _uiState.update {
                     it.copy(
                         telemetry = tel,
+                        spectrumDb = spec,
                         isCapturingExternal = PlaybackCaptureService.isCapturing.get()
                     )
                 }
-                delay(66L)
+                delay(50L)
             }
         }
     }
 
+    fun selectTab(tab: TopTab) {
+        _uiState.update {
+            it.copy(
+                selectedTab = tab,
+                youtubeMounted = it.youtubeMounted || tab == TopTab.YOUTUBE
+            )
+        }
+    }
+
+    fun toggleAbSlot() {
+        val state = _uiState.value
+        val currentSnap = EqSlotSnapshot(state.leftBands, state.rightBands, state.preampDb)
+        val nextSlot: String
+        val loadSnap: EqSlotSnapshot
+
+        if (state.activeAbSlot == "A") {
+            slotA = currentSnap
+            nextSlot = "B"
+            loadSnap = slotB
+        } else {
+            slotB = currentSnap
+            nextSlot = "A"
+            loadSnap = slotA
+        }
+
+        _uiState.update {
+            it.copy(
+                activeAbSlot = nextSlot,
+                leftBands = loadSnap.leftBands,
+                rightBands = loadSnap.rightBands,
+                preampDb = loadSnap.preampDb
+            )
+        }
+        NativeDspBridge.setPreampDb(loadSnap.preampDb)
+        syncAllBandsToNative()
+        refreshFrequencyResponses()
+    }
+
     fun selectChannelMode(mode: ChannelMode) {
         _uiState.update { it.copy(channelMode = mode) }
+        refreshFrequencyResponses()
+    }
+
+    fun cycleChannelMode() {
+        val next = when (_uiState.value.channelMode) {
+            ChannelMode.LINKED -> ChannelMode.LEFT
+            ChannelMode.LEFT -> ChannelMode.RIGHT
+            ChannelMode.RIGHT -> ChannelMode.LINKED
+        }
+        selectChannelMode(next)
     }
 
     fun selectBand(index: Int) {
         _uiState.update { it.copy(selectedBandIndex = index.coerceIn(0, 15)) }
+        refreshFrequencyResponses()
+    }
+
+    fun stepBand(delta: Int) {
+        val next = (_uiState.value.selectedBandIndex + delta + 16) % 16
+        selectBand(next)
     }
 
     fun updateActiveBand(transform: (BandConfig) -> BandConfig) {
@@ -143,8 +225,9 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPreampDb(gainDb: Float) {
-        NativeDspBridge.setPreampDb(gainDb)
-        _uiState.update { it.copy(preampDb = gainDb) }
+        val clamped = gainDb.coerceIn(-18f, 12f)
+        NativeDspBridge.setPreampDb(clamped)
+        _uiState.update { it.copy(preampDb = clamped) }
         refreshFrequencyResponses()
     }
 
@@ -153,20 +236,6 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         NativeDspBridge.setMasterBypass(next)
         _uiState.update { it.copy(masterBypass = next) }
         refreshFrequencyResponses()
-    }
-
-    fun toggleEmbeddedYouTube() {
-        val next = !_uiState.value.showEmbeddedYouTube
-        if (next) {
-            streamingManager.stop()
-            NativeDspBridge.setTestSignalMode(TestSignalMode.OFF)
-        }
-        _uiState.update {
-            it.copy(
-                showEmbeddedYouTube = next,
-                testSignalMode = if (next) TestSignalMode.OFF else it.testSignalMode
-            )
-        }
     }
 
     fun toggleLimiter() {
@@ -206,9 +275,7 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         var preamp = 0f
 
         when (name) {
-            "Flat" -> {
-                preamp = 0f
-            }
+            "Flat" -> preamp = 0f
             "Harman" -> {
                 preamp = -4.5f
                 base[0] = base[0].copy(type = FilterType.HIGH_PASS, frequencyHz = 22f, q = 0.707f, gainDb = 0f)
@@ -225,7 +292,6 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
                 base[15] = base[15].copy(type = FilterType.LOW_PASS, frequencyHz = 16500f, q = 0.707f, gainDb = 0f)
             }
             "LR_Room" -> {
-                // 展示雙聲道獨立 16-Band IIR 空間駐波校正能力
                 preamp = -3.0f
                 val left = base.toMutableList()
                 val right = base.toMutableList()
@@ -263,9 +329,22 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refreshFrequencyResponses() {
+        val state = _uiState.value
         val lResp = NativeDspBridge.computeResponseDb(0, DspUiState.GRAPH_FREQS_HZ)
         val rResp = NativeDspBridge.computeResponseDb(1, DspUiState.GRAPH_FREQS_HZ)
-        _uiState.update { it.copy(leftResponseDb = lResp, rightResponseDb = rResp) }
+        val ch = if (state.channelMode == ChannelMode.RIGHT) 1 else 0
+        val singleResp = NativeDspBridge.computeSingleBandResponseDb(
+            ch,
+            state.selectedBandIndex,
+            DspUiState.GRAPH_FREQS_HZ
+        )
+        _uiState.update {
+            it.copy(
+                leftResponseDb = lResp,
+                rightResponseDb = rResp,
+                activeBandResponseDb = singleResp
+            )
+        }
         syncSystemSessionDsp()
     }
 

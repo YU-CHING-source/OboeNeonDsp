@@ -132,6 +132,18 @@ public:
                                     float* outGainDb,
                                     int32_t count) const noexcept;
 
+    /**
+     * 計算單一頻段在各頻率點的獨立頻響 (dB)，供 Pro-Q 風格繪製半透明分頻段色塊
+     */
+    void computeSingleBandResponseDb(int channel,
+                                     int bandIndex,
+                                     const float* frequenciesHz,
+                                     float* outGainDb,
+                                     int32_t count) const noexcept;
+
+    static constexpr int kSpectrumBins = 64;
+    void copySpectrumDb(float* outBins, int32_t count) const noexcept;
+
     float getLeftPeakLinear() const noexcept { return mLeftPeak.load(std::memory_order_relaxed); }
     float getRightPeakLinear() const noexcept { return mRightPeak.load(std::memory_order_relaxed); }
 
@@ -170,6 +182,14 @@ private:
     // 輸出電平表（供 UI 顯示即時 Peak dB）
     std::atomic<float> mLeftPeak{0.0f};
     std::atomic<float> mRightPeak{0.0f};
+
+    // 輕量級即時 128-point FFT 頻譜分析器 (供 Pro-Q 4 風格背景頻譜線使用，無鎖更新)
+    static constexpr int kFftSize = 128;
+    float mFftRing[kFftSize]{};
+    int32_t mFftWritePos = 0;
+    int32_t mFftHopCounter = 0;
+    std::array<std::atomic<float>, kSpectrumBins> mSpectrumDb{};
+    void updateSpectrumIfReady() noexcept;
 };
 
 } // namespace dsp

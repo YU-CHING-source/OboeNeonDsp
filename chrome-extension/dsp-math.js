@@ -152,6 +152,25 @@ export function computeChannelResponseDb(bands, freqsHz, preampDb = 0, bypass = 
   });
 }
 
+export function computeSingleBandResponseDb(band, freqsHz, bypass = false, sampleRate = 48000) {
+  if (bypass || !band || !band.enabled) {
+    return freqsHz.map(() => 0);
+  }
+  const { b0, b1, b2, a1, a2 } = computeBiquadCoeffs(band, sampleRate);
+  const numSum = b0 + b1 + b2;
+  const denSum = 1 + a1 + a2;
+  return freqsHz.map((f) => {
+    const w = (2 * Math.PI * f) / sampleRate;
+    const sinHalf = Math.sin(0.5 * w);
+    const phi = sinHalf * sinHalf;
+    const num = numSum * numSum - 4 * (b0 * b1 + 4 * b0 * b2 + b1 * b2) * phi + 16 * b0 * b2 * phi * phi;
+    const den = denSum * denSum - 4 * (a1 + 4 * a2 + a1 * a2) * phi + 16 * a2 * phi * phi;
+    const magSq = den > 1e-30 ? Math.max(num / den, 1e-12) : 1.0;
+    const db = 10 * Math.log10(magSq);
+    return Math.max(-48, Math.min(36, db));
+  });
+}
+
 export function buildPreset(name) {
   const cfg = createDefaultDspConfig();
   if (name === 'Flat') {

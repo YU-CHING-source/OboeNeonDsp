@@ -102,7 +102,7 @@ fun YouTubeWebPlayer(
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(320.dp),
+                .weight(1f),
             factory = { context ->
                 WebView(context).apply {
                     settings.javaScriptEnabled = true
