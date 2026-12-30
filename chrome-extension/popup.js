@@ -1,9 +1,11 @@
 import {
   DEFAULT_FREQS,
   FILTER_TYPES,
+  buildCompressorPreset,
   buildPreset,
   computeChannelResponseDb,
   computeSingleBandResponseDb,
+  createDefaultCompressor,
   createDefaultDspConfig
 } from './dsp-math.js';
 
@@ -32,6 +34,7 @@ let isConnected = false;
 let currentSampleRate = 48000;
 let leftPeak = 0;
 let rightPeak = 0;
+let compReductionDb = 0;
 let spectrumDb = new Array(64).fill(-95);
 let isDraggingGraph = false;
 
@@ -39,9 +42,29 @@ let isDraggingGraph = false;
 const connectBtn = document.getElementById('connectBtn');
 const openYtBtn = document.getElementById('openYtBtn');
 const eqPage = document.getElementById('eqPage');
+const compPage = document.getElementById('compPage');
 const dspPage = document.getElementById('dspPage');
 const canvas = document.getElementById('eqCanvas');
 const ctx = canvas.getContext('2d');
+const compCanvas = document.getElementById('compCanvas');
+const compCtx = compCanvas.getContext('2d');
+const compReadout = document.getElementById('compReadout');
+const compEnableBtn = document.getElementById('compEnableBtn');
+const knobThresh = document.getElementById('knobThresh');
+const knobRatio = document.getElementById('knobRatio');
+const knobAttack = document.getElementById('knobAttack');
+const knobRelease = document.getElementById('knobRelease');
+const knobKnee = document.getElementById('knobKnee');
+const knobMakeup = document.getElementById('knobMakeup');
+const knobMix = document.getElementById('knobMix');
+const threshVal = document.getElementById('threshVal');
+const ratioVal = document.getElementById('ratioVal');
+const attackVal = document.getElementById('attackVal');
+const releaseVal = document.getElementById('releaseVal');
+const kneeVal = document.getElementById('kneeVal');
+const makeupVal = document.getElementById('makeupVal');
+const mixVal = document.getElementById('mixVal');
+const grBigVal = document.getElementById('grBigVal');
 const readoutPill = document.getElementById('readoutPill');
 const bandStrip = document.getElementById('bandStrip');
 const filterTypeRow = document.getElementById('filterTypeRow');
@@ -484,6 +507,169 @@ function renderAll() {
   outVal.textContent = `${config.preampDb >= 0 ? '+' : ''}${config.preampDb.toFixed(1)}dB`;
 
   drawGraph();
+  renderCompressor();
+}
+
+function getComp() {
+  if (!config.compressor) config.compressor = createDefaultCompressor();
+  return config.compressor;
+}
+
+function updateComp(mutator) {
+  config.compressor = mutator({ ...getComp() });
+  pushConfig();
+  renderCompressor();
+}
+
+function computeCompOutDb(inDb, c) {
+  if (!c.enabled) return inDb;
+  const over = inDb - c.thresholdDb;
+  const slope = 1 / Math.max(1, c.ratio) - 1;
+  const w = Math.max(0, c.kneeDb);
+  let gr = 0;
+  if (w > 1e-4 && over > -w * 0.5 && over < w * 0.5) {
+    const x = over + w * 0.5;
+    gr = (slope * x * x) / (2 * w);
+  } else if (over >= w * 0.5) {
+    gr = slope * over;
+  }
+  const wet = inDb + gr + c.makeupDb;
+  return inDb * (1 - c.mix) + wet * c.mix;
+}
+
+function drawCompGraph() {
+  const fullW = compCanvas.width;
+  const fullH = compCanvas.height;
+  const padL = 10, padT = 10, padB = 16, padR = 26;
+  const w = fullW - padL - padR;
+  const h = fullH - padT - padB;
+  const c = getComp();
+  const accent = c.enabled ? '#f97316' : '#64748b';
+
+  compCtx.clearRect(0, 0, fullW, fullH);
+
+  const dbToX = (d) => padL + ((Math.max(-60, Math.min(0, d)) + 60) / 60) * w;
+  const dbToY = (d) => padT + h * (1 - (Math.max(-60, Math.min(0, d)) + 60) / 60);
+
+  // Grid
+  compCtx.strokeStyle = '#1e212c';
+  compCtx.lineWidth = 1;
+  [-48, -36, -24, -12].forEach((d) => {
+    compCtx.beginPath(); compCtx.moveTo(dbToX(d), padT); compCtx.lineTo(dbToX(d), padT + h); compCtx.stroke();
+    compCtx.beginPath(); compCtx.moveTo(padL, dbToY(d)); compCtx.lineTo(padL + w, dbToY(d)); compCtx.stroke();
+  });
+
+  // 1:1 dashed diagonal
+  compCtx.save();
+  compCtx.setLineDash([5, 5]);
+  compCtx.strokeStyle = '#334155';
+  compCtx.beginPath();
+  compCtx.moveTo(padL, padT + h);
+  compCtx.lineTo(padL + w, padT);
+  compCtx.stroke();
+  compCtx.restore();
+
+  // Threshold vertical line
+  const tx = dbToX(c.thresholdDb);
+  compCtx.strokeStyle = `${accent}55`;
+  compCtx.beginPath(); compCtx.moveTo(tx, padT); compCtx.lineTo(tx, padT + h); compCtx.stroke();
+
+  // Soft-knee transfer curve + shaded region
+  compCtx.beginPath();
+  for (let i = 0; i <= 80; i++) {
+    const d = -60 + (i / 80) * 60;
+    const x = dbToX(d);
+    const y = dbToY(computeCompOutDb(d, c));
+    if (i === 0) compCtx.moveTo(x, y);
+    else compCtx.lineTo(x, y);
+  }
+  compCtx.strokeStyle = `${accent}44`;
+  compCtx.lineWidth = 6;
+  compCtx.stroke();
+  compCtx.strokeStyle = accent;
+  compCtx.lineWidth = 2.4;
+  compCtx.stroke();
+
+  // Threshold dot
+  const ty = dbToY(computeCompOutDb(c.thresholdDb, c));
+  compCtx.fillStyle = `${accent}38`;
+  compCtx.beginPath(); compCtx.arc(tx, ty, 10, 0, Math.PI * 2); compCtx.fill();
+  compCtx.fillStyle = accent;
+  compCtx.beginPath(); compCtx.arc(tx, ty, 4.5, 0, Math.PI * 2); compCtx.fill();
+
+  // Live signal dot
+  const peak = Math.max(leftPeak, rightPeak);
+  const inDb = peak > 1e-5 ? Math.max(-60, Math.min(0, 20 * Math.log10(peak))) : -60;
+  if (inDb > -59) {
+    const lx = dbToX(inDb);
+    const ly = dbToY(computeCompOutDb(inDb, c));
+    compCtx.fillStyle = 'rgba(74, 222, 128, 0.35)';
+    compCtx.beginPath(); compCtx.arc(lx, ly, 9, 0, Math.PI * 2); compCtx.fill();
+    compCtx.fillStyle = '#4ade80';
+    compCtx.beginPath(); compCtx.arc(lx, ly, 4, 0, Math.PI * 2); compCtx.fill();
+  }
+
+  // Right-side red Gain Reduction meter (drops down from 0 to -24 dB)
+  const gx = fullW - 14;
+  compCtx.fillStyle = '#1d202a';
+  compCtx.fillRect(gx, padT, 8, h);
+  const grMag = Math.max(0, Math.min(24, -compReductionDb));
+  const grH = (grMag / 24) * h;
+  if (grH > 1) {
+    const grad = compCtx.createLinearGradient(0, padT, 0, padT + h);
+    grad.addColorStop(0, '#f5b82e');
+    grad.addColorStop(0.5, '#f97316');
+    grad.addColorStop(1, '#ef4444');
+    compCtx.fillStyle = grad;
+    compCtx.fillRect(gx, padT, 8, grH);
+  }
+
+  // X-axis dB labels
+  compCtx.fillStyle = '#64748b';
+  compCtx.font = '8px ui-monospace, monospace';
+  compCtx.textAlign = 'center';
+  [-60, -48, -36, -24, -12, 0].forEach((d) => {
+    compCtx.fillText(d === 0 ? '0dB' : `${d}`, dbToX(d), fullH - 3);
+  });
+}
+
+function renderCompressor() {
+  const c = getComp();
+  const compOrange = '#f97316';
+
+  compEnableBtn.textContent = c.enabled ? 'COMPRESSOR ON' : 'COMPRESSOR OFF';
+  compEnableBtn.className = `mini-pill ${c.enabled ? 'gold-on' : 'red-on'}`;
+  compReadout.textContent = `${c.enabled ? 'COMP ON' : 'COMP OFF'} · GR ${compReductionDb.toFixed(1)} dB · ${c.ratio.toFixed(1)}:1`;
+  compReadout.style.borderColor = c.enabled ? 'rgba(249,115,22,0.75)' : '#475569';
+
+  grBigVal.textContent = `${compReductionDb.toFixed(1)} dB`;
+  grBigVal.classList.toggle('active-gr', compReductionDb < -0.2);
+
+  const threshNorm = (c.thresholdDb + 48) / 48;
+  const ratioNorm = Math.log(Math.max(1, Math.min(20, c.ratio))) / Math.log(20);
+  const atkNorm = (Math.log(Math.max(0.1, Math.min(100, c.attackMs))) - Math.log(0.1)) / (Math.log(100) - Math.log(0.1));
+  const relNorm = (Math.log(Math.max(10, Math.min(1000, c.releaseMs))) - Math.log(10)) / (Math.log(1000) - Math.log(10));
+  const kneeNorm = c.kneeDb / 18;
+  const makeupNorm = (c.makeupDb + 6) / 30;
+  const mixNorm = c.mix;
+
+  drawKnob(knobThresh, threshNorm, compOrange);
+  drawKnob(knobRatio, ratioNorm, '#f5b82e');
+  drawKnob(knobAttack, atkNorm, '#38bdf8');
+  drawKnob(knobRelease, relNorm, '#38bdf8');
+  drawKnob(knobKnee, kneeNorm, '#a78bfa');
+  drawKnob(knobMakeup, makeupNorm, '#4ade80');
+  drawKnob(knobMix, mixNorm, '#f5b82e');
+
+  threshVal.textContent = `${c.thresholdDb.toFixed(1)}dB`;
+  ratioVal.textContent = `${c.ratio.toFixed(1)}:1`;
+  attackVal.textContent = `${c.attackMs.toFixed(1)}ms`;
+  releaseVal.textContent = `${Math.round(c.releaseMs)}ms`;
+  kneeVal.textContent = `${c.kneeDb.toFixed(1)}dB`;
+  makeupVal.textContent = `${c.makeupDb >= 0 ? '+' : ''}${c.makeupDb.toFixed(1)}dB`;
+  mixVal.textContent = `${Math.round(c.mix * 100)}%`;
+
+  drawCompGraph();
 }
 
 function renderConnection(title = '') {
@@ -649,14 +835,79 @@ bindKnob(
   { wheelStep: 0.5 / 30, fineStep: 0.1 / 30 }
 );
 
+// Bind 7 Compressor Rotary Knobs (滑鼠拖曳 + 滾輪增減 + Shift 精調 + 雙擊歸零)
+bindKnob(
+  knobThresh,
+  () => (getComp().thresholdDb + 48) / 48,
+  (v) => updateComp((c) => ({ ...c, thresholdDb: Math.round((v * 48 - 48) * 10) / 10 })),
+  () => updateComp((c) => ({ ...c, thresholdDb: -18 })),
+  { wheelStep: 0.5 / 48, fineStep: 0.1 / 48 }
+);
+bindKnob(
+  knobRatio,
+  () => Math.log(Math.max(1, Math.min(20, getComp().ratio))) / Math.log(20),
+  (v) => updateComp((c) => ({ ...c, ratio: Math.round(Math.exp(v * Math.log(20)) * 10) / 10 })),
+  () => updateComp((c) => ({ ...c, ratio: 4.0 })),
+  { wheelStep: 0.025, fineStep: 0.006 }
+);
+bindKnob(
+  knobAttack,
+  () => (Math.log(Math.max(0.1, Math.min(100, getComp().attackMs))) - Math.log(0.1)) / (Math.log(100) - Math.log(0.1)),
+  (v) => updateComp((c) => ({ ...c, attackMs: Math.round(Math.exp(Math.log(0.1) + v * (Math.log(100) - Math.log(0.1))) * 10) / 10 })),
+  () => updateComp((c) => ({ ...c, attackMs: 10 })),
+  { wheelStep: 0.025, fineStep: 0.005 }
+);
+bindKnob(
+  knobRelease,
+  () => (Math.log(Math.max(10, Math.min(1000, getComp().releaseMs))) - Math.log(10)) / (Math.log(1000) - Math.log(10)),
+  (v) => updateComp((c) => ({ ...c, releaseMs: Math.round(Math.exp(Math.log(10) + v * (Math.log(1000) - Math.log(10)))) })),
+  () => updateComp((c) => ({ ...c, releaseMs: 120 })),
+  { wheelStep: 0.025, fineStep: 0.005 }
+);
+bindKnob(
+  knobKnee,
+  () => getComp().kneeDb / 18,
+  (v) => updateComp((c) => ({ ...c, kneeDb: Math.round(v * 18 * 10) / 10 })),
+  () => updateComp((c) => ({ ...c, kneeDb: 6 })),
+  { wheelStep: 0.5 / 18, fineStep: 0.1 / 18 }
+);
+bindKnob(
+  knobMakeup,
+  () => (getComp().makeupDb + 6) / 30,
+  (v) => updateComp((c) => ({ ...c, makeupDb: Math.round((v * 30 - 6) * 10) / 10 })),
+  () => updateComp((c) => ({ ...c, makeupDb: 0 })),
+  { wheelStep: 0.5 / 30, fineStep: 0.1 / 30 }
+);
+bindKnob(
+  knobMix,
+  () => getComp().mix,
+  (v) => updateComp((c) => ({ ...c, mix: Math.round(v * 100) / 100 })),
+  () => updateComp((c) => ({ ...c, mix: 1.0 })),
+  { wheelStep: 0.05, fineStep: 0.01 }
+);
+
+compEnableBtn.addEventListener('click', () => {
+  updateComp((c) => ({ ...c, enabled: !c.enabled }));
+});
+
+document.querySelectorAll('.comp-preset-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    config.compressor = buildCompressorPreset(btn.dataset.compPreset);
+    pushConfig();
+    renderCompressor();
+  });
+});
+
 // Top tabs & buttons
 document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    const isEq = btn.dataset.tab === 'eq';
-    eqPage.classList.toggle('hidden', !isEq);
-    dspPage.classList.toggle('hidden', isEq);
+    const t = btn.dataset.tab;
+    eqPage.classList.toggle('hidden', t !== 'eq');
+    compPage.classList.toggle('hidden', t !== 'comp');
+    dspPage.classList.toggle('hidden', t !== 'dsp');
+    if (t === 'comp') renderCompressor();
   });
 });
 
@@ -717,7 +968,9 @@ limiterBtn.addEventListener('click', () => {
 
 document.querySelectorAll('.preset-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const prevComp = getComp();
     config = buildPreset(btn.dataset.preset);
+    config.compressor = prevComp;
     pushConfig();
     renderAll();
   });
@@ -788,12 +1041,16 @@ async function init() {
         currentSampleRate = m.sampleRate || 48000;
         leftPeak = m.leftPeak || 0;
         rightPeak = m.rightPeak || 0;
+        compReductionDb = typeof m.compReductionDb === 'number' ? m.compReductionDb : 0;
         if (Array.isArray(m.spectrumDb)) spectrumDb = m.spectrumDb;
         sampleRateText.textContent = `${(currentSampleRate / 1000).toFixed(1)} kHz`;
         if (typeof m.baseLatencyMs === 'number') {
           latencyText.textContent = `延遲: ${m.baseLatencyMs.toFixed(1)} ms`;
         }
         drawGraph();
+        if (!compPage.classList.contains('hidden')) {
+          renderCompressor();
+        }
       }
     } catch (_) {}
   }, 50);

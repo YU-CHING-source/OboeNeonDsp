@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.dsp.oboeneon.dsp.BandConfig
+import com.dsp.oboeneon.dsp.CompressorConfig
 import com.dsp.oboeneon.dsp.FilterType
 import org.json.JSONArray
 import org.json.JSONObject
@@ -34,6 +35,7 @@ import org.json.JSONObject
 fun YouTubeWebPlayer(
     leftBands: List<BandConfig>,
     rightBands: List<BandConfig>,
+    compressor: CompressorConfig,
     preampDb: Float,
     masterBypass: Boolean,
     limiterEnabled: Boolean,
@@ -42,8 +44,8 @@ fun YouTubeWebPlayer(
     var currentUrl by remember { mutableStateOf("https://m.youtube.com") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    val dspPayloadJson = remember(leftBands, rightBands, preampDb, masterBypass, limiterEnabled) {
-        buildDspJson(leftBands, rightBands, preampDb, masterBypass, limiterEnabled)
+    val dspPayloadJson = remember(leftBands, rightBands, compressor, preampDb, masterBypass, limiterEnabled) {
+        buildDspJson(leftBands, rightBands, compressor, preampDb, masterBypass, limiterEnabled)
     }
 
     // 只要 16-Band 參數變動，立即同步至 YouTube WebAudio 雙聲道濾波器鏈
@@ -140,6 +142,7 @@ fun YouTubeWebPlayer(
 private fun buildDspJson(
     leftBands: List<BandConfig>,
     rightBands: List<BandConfig>,
+    comp: CompressorConfig,
     preampDb: Float,
     bypass: Boolean,
     limiter: Boolean
@@ -171,6 +174,16 @@ private fun buildDspJson(
         put("preampDb", preampDb.toDouble())
         put("bypass", bypass)
         put("limiter", limiter)
+        put("comp", JSONObject().apply {
+            put("enabled", comp.enabled)
+            put("thresholdDb", comp.thresholdDb.toDouble())
+            put("ratio", comp.ratio.toDouble())
+            put("attackMs", comp.attackMs.toDouble())
+            put("releaseMs", comp.releaseMs.toDouble())
+            put("kneeDb", comp.kneeDb.toDouble())
+            put("makeupDb", comp.makeupDb.toDouble())
+            put("mix", comp.mix.toDouble())
+        })
         put("left", bandsToArray(leftBands))
         put("right", bandsToArray(rightBands))
     }.toString()
@@ -186,6 +199,10 @@ private const val INJECTED_DSP_SCRIPT = """
   let leftFilters = [];
   let rightFilters = [];
   let preampGain = null;
+  let compNode = null;
+  let compMakeup = null;
+  let compDry = null;
+  let compWet = null;
   let limiterNode = null;
   let lastConfig = null;
 
@@ -232,6 +249,15 @@ private const val INJECTED_DSP_SCRIPT = """
       prevR.connect(merger, 0, 1);
 
       preampGain = ctx.createGain();
+
+      // Stereo Soft-Knee Compressor + Makeup + Dry/Wet Parallel Mix
+      compNode = ctx.createDynamicsCompressor();
+      compMakeup = ctx.createGain();
+      compDry = ctx.createGain();
+      compWet = ctx.createGain();
+      compDry.gain.value = 1.0;
+      compWet.gain.value = 0.0;
+
       limiterNode = ctx.createDynamicsCompressor();
       limiterNode.threshold.value = -1.0;
       limiterNode.knee.value = 3.0;
@@ -240,7 +266,12 @@ private const val INJECTED_DSP_SCRIPT = """
       limiterNode.release.value = 0.06;
 
       merger.connect(preampGain);
-      preampGain.connect(limiterNode);
+      preampGain.connect(compDry);
+      preampGain.connect(compNode);
+      compNode.connect(compMakeup);
+      compMakeup.connect(compWet);
+      compDry.connect(limiterNode);
+      compWet.connect(limiterNode);
       limiterNode.connect(ctx.destination);
 
       hookedVideo = video;
@@ -280,6 +311,19 @@ private const val INJECTED_DSP_SCRIPT = """
     const now = ctx.currentTime;
     const linear = cfg.bypass ? 1.0 : Math.pow(10, (cfg.preampDb || 0) / 20);
     preampGain.gain.setTargetAtTime(linear, now, 0.015);
+    if (compNode && compMakeup && compDry && compWet && cfg.comp) {
+      const c = cfg.comp;
+      const active = !cfg.bypass && !!c.enabled;
+      const mix = active ? Math.max(0, Math.min(1, c.mix ?? 1)) : 0;
+      compNode.threshold.setTargetAtTime(Math.max(-60, Math.min(0, c.thresholdDb ?? -18)), now, 0.015);
+      compNode.ratio.setTargetAtTime(Math.max(1, Math.min(20, c.ratio ?? 4)), now, 0.015);
+      compNode.knee.setTargetAtTime(Math.max(0, Math.min(40, c.kneeDb ?? 6)), now, 0.015);
+      compNode.attack.setTargetAtTime(Math.max(0.0001, Math.min(1, (c.attackMs ?? 10) / 1000)), now, 0.015);
+      compNode.release.setTargetAtTime(Math.max(0.01, Math.min(1, (c.releaseMs ?? 120) / 1000)), now, 0.015);
+      compMakeup.gain.setTargetAtTime(Math.pow(10, (c.makeupDb ?? 0) / 20), now, 0.015);
+      compDry.gain.setTargetAtTime(1 - mix, now, 0.015);
+      compWet.gain.setTargetAtTime(mix, now, 0.015);
+    }
     if (limiterNode) {
       limiterNode.threshold.setTargetAtTime(cfg.limiter ? -1.0 : 0.0, now, 0.02);
       limiterNode.ratio.setTargetAtTime(cfg.limiter ? 16.0 : 1.0, now, 0.02);

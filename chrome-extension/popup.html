@@ -13,6 +13,7 @@
       <div class="brand">Oboe<span class="gold">•Q16</span></div>
       <div class="tab-switch">
         <button class="tab-btn active" data-tab="eq">EQ</button>
+        <button class="tab-btn" data-tab="comp">Comp</button>
         <button class="tab-btn" data-tab="dsp">DSP</button>
         <button id="openYtBtn" class="tab-btn yt-btn" title="開啟 YouTube 分頁">YouTube</button>
       </div>
@@ -81,6 +82,72 @@
             <button class="mini-pill preset-btn" data-preset="Harman">Harman</button>
             <button class="mini-pill preset-btn" data-preset="StudioHPF">Notch</button>
             <button class="mini-pill preset-btn" data-preset="LR_Room">L/R</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Compressor 分頁（FabFilter Pro-C 2 風格：轉移曲線 + GR 電平表 + 7 顆滾輪旋鈕） -->
+    <main id="compPage" class="page hidden">
+      <section class="graph-wrap">
+        <canvas id="compCanvas" width="444" height="170"></canvas>
+        <div id="compReadout" class="readout-pill">COMP OFF · GR 0.0 dB · 4.0:1</div>
+      </section>
+
+      <section class="knob-dock">
+        <div class="dock-top">
+          <button id="compEnableBtn" class="mini-pill red-on">COMP OFF</button>
+          <div class="dock-pills">
+            <button class="mini-pill comp-preset-btn" data-comp-preset="Vocal">Vocal</button>
+            <button class="mini-pill comp-preset-btn" data-comp-preset="BusGlue">Bus Glue</button>
+            <button class="mini-pill comp-preset-btn" data-comp-preset="Punchy">Punchy</button>
+            <button class="mini-pill comp-preset-btn" data-comp-preset="Broadcast">Broadcast</button>
+          </div>
+        </div>
+
+        <div class="knobs-row">
+          <div class="knob-slot">
+            <canvas id="knobThresh" class="knob-canvas" width="64" height="64"></canvas>
+            <div class="knob-lbl">THRESH</div>
+            <div id="threshVal" class="knob-val mono">-18.0dB</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobRatio" class="knob-canvas" width="64" height="64"></canvas>
+            <div class="knob-lbl">RATIO</div>
+            <div id="ratioVal" class="knob-val mono gold">4.0:1</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobAttack" class="knob-canvas" width="60" height="60"></canvas>
+            <div class="knob-lbl">ATTACK</div>
+            <div id="attackVal" class="knob-val mono">10.0ms</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobRelease" class="knob-canvas" width="60" height="60"></canvas>
+            <div class="knob-lbl">RELEASE</div>
+            <div id="releaseVal" class="knob-val mono">120ms</div>
+          </div>
+        </div>
+
+        <div class="knobs-row">
+          <div class="knob-slot">
+            <canvas id="knobKnee" class="knob-canvas" width="58" height="58"></canvas>
+            <div class="knob-lbl">KNEE</div>
+            <div id="kneeVal" class="knob-val mono">6.0dB</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobMakeup" class="knob-canvas" width="62" height="62"></canvas>
+            <div class="knob-lbl">MAKEUP</div>
+            <div id="makeupVal" class="knob-val mono green">+0.0dB</div>
+          </div>
+          <div class="knob-slot">
+            <canvas id="knobMix" class="knob-canvas" width="58" height="58"></canvas>
+            <div class="knob-lbl">MIX</div>
+            <div id="mixVal" class="knob-val mono">100%</div>
+          </div>
+          <div class="gr-box">
+            <div class="knob-lbl">GAIN RED.</div>
+            <div id="grBigVal" class="gr-big mono">0.0 dB</div>
+            <div class="gr-hint">滾輪微調 / 雙擊歸零</div>
           </div>
         </div>
       </section>

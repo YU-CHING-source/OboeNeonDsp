@@ -4,6 +4,7 @@ import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import com.dsp.oboeneon.dsp.CompressorConfig
 import com.dsp.oboeneon.dsp.NativeDspBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +62,7 @@ object SystemSessionDspManager {
     private var cachedPreampDb: Float = 0f
     private var cachedBypass: Boolean = false
     private var cachedLimiter: Boolean = true
+    private var cachedComp: CompressorConfig = CompressorConfig()
 
     fun setEnabled(enabled: Boolean, useGlobalMix: Boolean = _state.value.useGlobalMix) {
         synchronized(lock) {
@@ -186,13 +188,19 @@ object SystemSessionDspManager {
     }
 
     /**
-     * 從 C++ StereoNeonDsp 取得最新的左右聲道 16-Band IIR 合成頻響，同步更新至 YouTube 系統音效
+     * 從 C++ StereoNeonDsp 取得最新的左右聲道 16-Band IIR 合成頻響與 Compressor 參數，同步更新至 YouTube 系統音效
      */
-    fun syncFromNativeDsp(preampDb: Float, bypass: Boolean, limiterEnabled: Boolean) {
+    fun syncFromNativeDsp(
+        preampDb: Float,
+        bypass: Boolean,
+        limiterEnabled: Boolean,
+        compressor: CompressorConfig = cachedComp
+    ) {
         synchronized(lock) {
             cachedPreampDb = preampDb
             cachedBypass = bypass
             cachedLimiter = limiterEnabled
+            cachedComp = compressor
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 syncFromNativeDspLocked()
             }
@@ -211,7 +219,7 @@ object SystemSessionDspManager {
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                 2,
                 false, 0,
-                false, 0,
+                true, 1, // 啟用單全頻段 Stereo Compressor (MBC)
                 true, SYSTEM_BAND_COUNT,
                 true
             ).build()
@@ -249,6 +257,22 @@ object SystemSessionDspManager {
                     band.gain = responseDb[i].coerceIn(-30f, 30f)
                 }
                 dp.setPostEqByChannelIndex(ch, eq)
+
+                // 同步套用系統級全頻段立體聲壓縮器 (MBC Band 0)
+                val mbc = DynamicsProcessing.Mbc(true, cachedComp.enabled, 1)
+                val mbcBand = mbc.getBand(0)
+                mbcBand.isEnabled = cachedComp.enabled
+                mbcBand.cutoffFrequency = 20000f
+                mbcBand.threshold = cachedComp.thresholdDb.coerceIn(-48f, 0f)
+                mbcBand.ratio = cachedComp.ratio.coerceIn(1f, 20f)
+                mbcBand.attackTime = cachedComp.attackMs.coerceIn(0.1f, 100f)
+                mbcBand.releaseTime = cachedComp.releaseMs.coerceIn(10f, 1000f)
+                mbcBand.kneeWidth = cachedComp.kneeDb.coerceIn(0f, 18f)
+                mbcBand.noiseGateThreshold = -90f
+                mbcBand.expanderRatio = 1f
+                mbcBand.preGain = 0f
+                mbcBand.postGain = if (cachedComp.enabled) cachedComp.makeupDb.coerceIn(-6f, 24f) else 0f
+                dp.setMbcByChannelIndex(ch, mbc)
 
                 val limiter = DynamicsProcessing.Limiter(
                     true,

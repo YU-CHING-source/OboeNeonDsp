@@ -27,6 +27,35 @@ export function createDefaultBands() {
   }));
 }
 
+export function createDefaultCompressor() {
+  return {
+    enabled: false,
+    thresholdDb: -18,
+    ratio: 4.0,
+    attackMs: 10,
+    releaseMs: 120,
+    kneeDb: 6,
+    makeupDb: 0,
+    mix: 1.0
+  };
+}
+
+export function buildCompressorPreset(name) {
+  if (name === 'Vocal') {
+    return { enabled: true, thresholdDb: -20, ratio: 3.5, attackMs: 8, releaseMs: 90, kneeDb: 8, makeupDb: 3.0, mix: 1.0 };
+  }
+  if (name === 'BusGlue') {
+    return { enabled: true, thresholdDb: -16, ratio: 2.0, attackMs: 25, releaseMs: 180, kneeDb: 10, makeupDb: 1.5, mix: 1.0 };
+  }
+  if (name === 'Punchy') {
+    return { enabled: true, thresholdDb: -24, ratio: 6.0, attackMs: 18, releaseMs: 70, kneeDb: 4, makeupDb: 4.5, mix: 0.65 };
+  }
+  if (name === 'Broadcast') {
+    return { enabled: true, thresholdDb: -22, ratio: 8.0, attackMs: 2, releaseMs: 140, kneeDb: 6, makeupDb: 5.0, mix: 1.0 };
+  }
+  return createDefaultCompressor();
+}
+
 export function createDefaultDspConfig() {
   return {
     channelMode: 'linked', // 'linked' | 'left' | 'right'
@@ -34,6 +63,7 @@ export function createDefaultDspConfig() {
     preampDb: 0,
     masterBypass: false,
     limiterEnabled: true,
+    compressor: createDefaultCompressor(),
     leftBands: createDefaultBands(),
     rightBands: createDefaultBands()
   };

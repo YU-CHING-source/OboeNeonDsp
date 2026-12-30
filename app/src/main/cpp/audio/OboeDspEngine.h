@@ -30,6 +30,7 @@ struct EngineTelemetry {
     bool isNeonActive = false;
     float leftPeak = 0.0f;
     float rightPeak = 0.0f;
+    float compressorGrDb = 0.0f;
 };
 
 /**

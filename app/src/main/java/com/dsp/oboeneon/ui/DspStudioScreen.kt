@@ -93,6 +93,7 @@ fun DspStudioScreen(
                 ) {
                     when (state.selectedTab) {
                         TopTab.EQ -> ProQLandscapeEqPage(state = state, viewModel = viewModel)
+                        TopTab.COMP -> ProCLandscapeCompPage(state = state, viewModel = viewModel)
                         TopTab.DSP -> DspLandscapePage(
                             state = state,
                             viewModel = viewModel,
@@ -135,10 +136,10 @@ private fun LandscapeTopBar(
             Text("•Q16", color = ProQGold, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
         }
 
-        // 中央 4 個頂部頁籤 (EQ / YouTube / DSP / 串流)
+        // 中央 5 個頂部頁籤 (EQ / Comp / YouTube / DSP / 串流)
         Row(
             modifier = Modifier
-                .widthIn(min = 240.dp, max = 360.dp)
+                .widthIn(min = 270.dp, max = 420.dp)
                 .weight(1f)
                 .background(Color(0xFF111218), RoundedCornerShape(7.dp))
                 .padding(2.dp),
@@ -146,7 +147,11 @@ private fun LandscapeTopBar(
         ) {
             TopTab.entries.forEach { tab ->
                 val selected = state.selectedTab == tab
-                val accent = if (tab == TopTab.YOUTUBE) Color(0xFFEF4444) else ProQGold
+                val accent = when (tab) {
+                    TopTab.YOUTUBE -> Color(0xFFEF4444)
+                    TopTab.COMP -> Color(0xFFF97316)
+                    else -> ProQGold
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -515,6 +520,191 @@ private fun ProQLandscapeEqPage(
 }
 
 /**
+ * 橫式寬螢幕 FabFilter Pro-C 2 風格立體聲壓縮器介面（單頁免捲動）
+ * - 左側 (42%)：即時軟拐點轉移曲線 + 即時訊號點 + 紅色 Gain Reduction 電平表
+ * - 右側 (58%)：COMP 開關 + 4 組預設 + 7 顆金屬旋鈕 (THRESH / RATIO / ATTACK / RELEASE / KNEE / MAKEUP / MIX)
+ */
+@Composable
+private fun ProCLandscapeCompPage(
+    state: DspUiState,
+    viewModel: DspViewModel
+) {
+    val c = state.compressor
+    val compOrange = Color(0xFFF97316)
+
+    val threshNorm = ((c.thresholdDb + 48f) / 48f).coerceIn(0f, 1f)
+    val ratioNorm = ((ln(c.ratio.coerceIn(1f, 20f).toDouble()) - ln(1.0)) / (ln(20.0) - ln(1.0))).toFloat()
+    val attackNorm = ((ln(c.attackMs.coerceIn(0.1f, 100f).toDouble()) - ln(0.1)) / (ln(100.0) - ln(0.1))).toFloat()
+    val releaseNorm = ((ln(c.releaseMs.coerceIn(10f, 1000f).toDouble()) - ln(10.0)) / (ln(1000.0) - ln(10.0))).toFloat()
+    val kneeNorm = (c.kneeDb / 18f).coerceIn(0f, 1f)
+    val makeupNorm = ((c.makeupDb + 6f) / 30f).coerceIn(0f, 1f)
+    val mixNorm = c.mix.coerceIn(0f, 1f)
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // 左欄：Pro-C 2 轉移曲線與即時 GR 電平表
+        CompressorTransferGraph(
+            config = c,
+            inputPeakLinear = kotlin.math.max(state.telemetry.leftPeak, state.telemetry.rightPeak),
+            gainReductionDb = state.telemetry.compressorGrDb,
+            modifier = Modifier
+                .weight(0.42f)
+                .fillMaxHeight()
+        )
+
+        // 右欄：旋鈕控制台 + 預設列
+        Column(
+            modifier = Modifier
+                .weight(0.58f)
+                .fillMaxHeight()
+                .background(
+                    brush = Brush.verticalGradient(listOf(Color(0xFF212430), Color(0xFF161820))),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .border(1.dp, Color(0xFF323646), RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // 頂列：壓縮器總開關 + 4 組錄音室預設
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MiniPillButton(
+                    text = if (c.enabled) "COMPRESSOR ON" else "COMPRESSOR OFF",
+                    active = c.enabled,
+                    activeColor = compOrange
+                ) { viewModel.updateCompressor { it.copy(enabled = !it.enabled) } }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MiniPillButton("Vocal") { viewModel.applyCompressorPreset("Vocal") }
+                    MiniPillButton("Bus Glue") { viewModel.applyCompressorPreset("BusGlue") }
+                    MiniPillButton("Punchy") { viewModel.applyCompressorPreset("Punchy") }
+                    MiniPillButton("Broadcast") { viewModel.applyCompressorPreset("Broadcast") }
+                }
+            }
+
+            // 第一排 4 顆主旋鈕：THRESH / RATIO / ATTACK / RELEASE
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProQKnob(
+                    label = "THRESH",
+                    valueText = String.format("%.1fdB", c.thresholdDb),
+                    normalizedValue = threshNorm,
+                    accentColor = compOrange,
+                    knobSize = 64.dp,
+                    onValueChange = { p -> viewModel.updateCompressor { it.copy(thresholdDb = p * 48f - 48f) } },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(thresholdDb = -18f) } }
+                )
+
+                ProQKnob(
+                    label = "RATIO",
+                    valueText = String.format("%.1f:1", c.ratio),
+                    normalizedValue = ratioNorm,
+                    accentColor = ProQGold,
+                    knobSize = 64.dp,
+                    onValueChange = { p ->
+                        val r = exp(ln(1.0) + p * (ln(20.0) - ln(1.0))).toFloat()
+                        viewModel.updateCompressor { it.copy(ratio = r) }
+                    },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(ratio = 4.0f) } }
+                )
+
+                ProQKnob(
+                    label = "ATTACK",
+                    valueText = String.format("%.1fms", c.attackMs),
+                    normalizedValue = attackNorm,
+                    accentColor = ProQCyan,
+                    knobSize = 58.dp,
+                    onValueChange = { p ->
+                        val ms = exp(ln(0.1) + p * (ln(100.0) - ln(0.1))).toFloat()
+                        viewModel.updateCompressor { it.copy(attackMs = ms) }
+                    },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(attackMs = 10f) } }
+                )
+
+                ProQKnob(
+                    label = "RELEASE",
+                    valueText = String.format("%.0fms", c.releaseMs),
+                    normalizedValue = releaseNorm,
+                    accentColor = ProQCyan,
+                    knobSize = 58.dp,
+                    onValueChange = { p ->
+                        val ms = exp(ln(10.0) + p * (ln(1000.0) - ln(10.0))).toFloat()
+                        viewModel.updateCompressor { it.copy(releaseMs = ms) }
+                    },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(releaseMs = 120f) } }
+                )
+            }
+
+            // 第二排 3 顆輔助旋鈕：KNEE / MAKEUP / MIX (平行壓縮) + 即時狀態格
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProQKnob(
+                    label = "KNEE",
+                    valueText = String.format("%.1fdB", c.kneeDb),
+                    normalizedValue = kneeNorm,
+                    accentColor = Color(0xFFA78BFA),
+                    knobSize = 56.dp,
+                    onValueChange = { p -> viewModel.updateCompressor { it.copy(kneeDb = p * 18f) } },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(kneeDb = 6f) } }
+                )
+
+                ProQKnob(
+                    label = "MAKEUP",
+                    valueText = String.format("%+.1fdB", c.makeupDb),
+                    normalizedValue = makeupNorm,
+                    accentColor = Color(0xFF4ADE80),
+                    knobSize = 60.dp,
+                    onValueChange = { p -> viewModel.updateCompressor { it.copy(makeupDb = p * 30f - 6f) } },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(makeupDb = 0f) } }
+                )
+
+                ProQKnob(
+                    label = "MIX",
+                    valueText = "${(c.mix * 100).toInt()}%",
+                    normalizedValue = mixNorm,
+                    accentColor = ProQGold,
+                    knobSize = 56.dp,
+                    onValueChange = { p -> viewModel.updateCompressor { it.copy(mix = p) } },
+                    onDoubleTapReset = { viewModel.updateCompressor { it.copy(mix = 1f) } }
+                )
+
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xFF121318), RoundedCornerShape(8.dp))
+                        .border(0.5.dp, BorderSubtle, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("GAIN RED.", color = Color(0xFF8C92A4), fontSize = 8.5.sp, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = String.format("%.1f dB", state.telemetry.compressorGrDb),
+                        color = if (state.telemetry.compressorGrDb < -0.2f) Color(0xFFEF4444) else Color(0xFF4ADE80),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text("雙擊旋鈕歸零", color = Color(0xFF64748B), fontSize = 8.sp)
+                }
+            }
+        }
+    }
+}
+
+/**
  * 橫式寬螢幕 YouTube 專屬播放分頁（切回 EQ 調音時背景持續播放）
  */
 @Composable
@@ -569,6 +759,7 @@ private fun YouTubeTabPage(
         YouTubeWebPlayer(
             leftBands = state.leftBands,
             rightBands = state.rightBands,
+            compressor = state.compressor,
             preampDb = state.preampDb,
             masterBypass = state.masterBypass,
             limiterEnabled = state.limiterEnabled,

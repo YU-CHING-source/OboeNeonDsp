@@ -286,6 +286,30 @@ body {
   color: #f1f5f9;
 }
 
+.gr-box {
+  background: #121318;
+  border: 1px solid #2b2e3b;
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 92px;
+}
+.gr-big {
+  font-size: 14px;
+  font-weight: 800;
+  color: #4ade80;
+}
+.gr-big.active-gr {
+  color: #ef4444;
+}
+.gr-hint {
+  font-size: 8.5px;
+  color: #64748b;
+}
+
 .info-card {
   background: #1b1d26;
   border: 1px solid #2b2e3b;

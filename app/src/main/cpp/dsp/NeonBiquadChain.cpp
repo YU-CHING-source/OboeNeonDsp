@@ -289,6 +289,12 @@ void StereoNeonDsp::setLimiterEnabled(bool enabled) noexcept {
     publishSnapshotLocked();
 }
 
+void StereoNeonDsp::setCompressorParams(const CompressorParams& params) noexcept {
+    std::lock_guard<std::mutex> lock(mUiMutex);
+    mUiCompParams = params;
+    publishSnapshotLocked();
+}
+
 void StereoNeonDsp::resetStates() noexcept {
     mPendingReset.store(true, std::memory_order_release);
 }
@@ -303,6 +309,7 @@ void StereoNeonDsp::publishSnapshotLocked() noexcept {
             mSharedSnapshot.coeffs[ch][b] = BiquadCoeffs::compute(mBandParams[ch][b], sr);
         }
     }
+    mSharedSnapshot.comp = mUiCompParams;
     mSharedSnapshot.preampLinear = std::pow(10.0f, mUiPreampDb / 20.0f);
     mSharedSnapshot.bypass = mUiBypass;
     mSharedSnapshot.limiterEnabled = mUiLimiter;
@@ -315,6 +322,7 @@ void StereoNeonDsp::syncAudioThreadIfNeeded() noexcept {
     if (mPendingReset.exchange(false, std::memory_order_acquire)) {
         mChannels[0].reset();
         mChannels[1].reset();
+        mCompressor.reset();
     }
 
     const uint32_t seq1 = mConfigSeq.load(std::memory_order_acquire);
@@ -333,6 +341,7 @@ void StereoNeonDsp::syncAudioThreadIfNeeded() noexcept {
     const bool isFirstInit = (mAudioObservedSeq == 0);
     mChannels[0].applyCoeffs(localSnap.coeffs[0], isFirstInit);
     mChannels[1].applyCoeffs(localSnap.coeffs[1], isFirstInit);
+    mCompressor.configure(localSnap.comp, mSampleRate.load(std::memory_order_relaxed));
     mTargetPreamp = localSnap.preampLinear;
     if (isFirstInit) {
         mCurrentPreamp = mTargetPreamp;
@@ -401,6 +410,9 @@ void StereoNeonDsp::processInterleavedStereo(float* interleavedBuffer, int32_t n
             // 3. 雙聲道獨立 16-Band ARM NEON IIR 運算
             mChannels[0].processBlock(leftBuf, chunk);
             mChannels[1].processBlock(rightBuf, chunk);
+
+            // 3.5 立體聲連偵 Soft-Knee Compressor（含平行混音與即時 GR 偵測）
+            mCompressor.processBlock(leftBuf, rightBuf, chunk);
 
             // 4. 向量化軟限幅 (Soft-Clip Limiter) 防止高增益削波失真
             if (mAudioLimiter) {

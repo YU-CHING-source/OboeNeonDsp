@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dsp.oboeneon.dsp.BandConfig
+import com.dsp.oboeneon.dsp.CompressorConfig
 import com.dsp.oboeneon.dsp.EngineTelemetry
 import com.dsp.oboeneon.dsp.FilterType
 import com.dsp.oboeneon.dsp.NativeDspBridge
@@ -23,6 +24,7 @@ import kotlin.math.pow
 
 enum class TopTab(val label: String) {
     EQ("EQ"),
+    COMP("Comp"),
     YOUTUBE("YouTube"),
     DSP("DSP"),
     STREAM("串流")
@@ -50,6 +52,7 @@ data class DspUiState(
     val selectedBandIndex: Int = 2,
     val leftBands: List<BandConfig> = NativeDspBridge.createDefaultBands(),
     val rightBands: List<BandConfig> = NativeDspBridge.createDefaultBands(),
+    val compressor: CompressorConfig = CompressorConfig(),
     val preampDb: Float = 0f,
     val masterBypass: Boolean = false,
     val limiterEnabled: Boolean = true,
@@ -245,6 +248,38 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         syncSystemSessionDsp()
     }
 
+    fun updateCompressor(transform: (CompressorConfig) -> CompressorConfig) {
+        val updated = transform(_uiState.value.compressor)
+        NativeDspBridge.setCompressor(updated)
+        _uiState.update { it.copy(compressor = updated) }
+        syncSystemSessionDsp()
+    }
+
+    fun applyCompressorPreset(name: String) {
+        val preset = when (name) {
+            "Vocal" -> CompressorConfig(
+                enabled = true, thresholdDb = -20f, ratio = 3.5f,
+                attackMs = 8f, releaseMs = 90f, kneeDb = 8f, makeupDb = 3.0f, mix = 1.0f
+            )
+            "BusGlue" -> CompressorConfig(
+                enabled = true, thresholdDb = -16f, ratio = 2.0f,
+                attackMs = 25f, releaseMs = 180f, kneeDb = 10f, makeupDb = 1.5f, mix = 1.0f
+            )
+            "Punchy" -> CompressorConfig(
+                enabled = true, thresholdDb = -24f, ratio = 6.0f,
+                attackMs = 18f, releaseMs = 70f, kneeDb = 4f, makeupDb = 4.5f, mix = 0.65f
+            )
+            "Broadcast" -> CompressorConfig(
+                enabled = true, thresholdDb = -22f, ratio = 8.0f,
+                attackMs = 2f, releaseMs = 140f, kneeDb = 6f, makeupDb = 5.0f, mix = 1.0f
+            )
+            else -> CompressorConfig(enabled = false)
+        }
+        NativeDspBridge.setCompressor(preset)
+        _uiState.update { it.copy(compressor = preset) }
+        syncSystemSessionDsp()
+    }
+
     fun setTestSignalMode(mode: TestSignalMode) {
         if (mode != TestSignalMode.OFF) {
             streamingManager.stop()
@@ -353,7 +388,8 @@ class DspViewModel(application: Application) : AndroidViewModel(application) {
         SystemSessionDspManager.syncFromNativeDsp(
             preampDb = s.preampDb,
             bypass = s.masterBypass,
-            limiterEnabled = s.limiterEnabled
+            limiterEnabled = s.limiterEnabled,
+            compressor = s.compressor
         )
     }
 

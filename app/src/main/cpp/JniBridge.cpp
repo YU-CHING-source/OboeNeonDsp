@@ -85,6 +85,25 @@ Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeSetLimiterEnabled(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeSetCompressorParams(
+    JNIEnv* /*env*/, jobject /*thiz*/,
+    jboolean enabled, jfloat thresholdDb, jfloat ratio,
+    jfloat attackMs, jfloat releaseMs, jfloat kneeDb,
+    jfloat makeupDb, jfloat mix) {
+    if (!gEngine) return;
+    dsp::CompressorParams p;
+    p.enabled = (enabled == JNI_TRUE);
+    p.thresholdDb = thresholdDb;
+    p.ratio = ratio;
+    p.attackMs = attackMs;
+    p.releaseMs = releaseMs;
+    p.kneeDb = kneeDb;
+    p.makeupDb = makeupDb;
+    p.mix = mix;
+    gEngine->dsp().setCompressorParams(p);
+}
+
+JNIEXPORT void JNICALL
 Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeSetTestSignalMode(
     JNIEnv* /*env*/, jobject /*thiz*/, jint mode) {
     if (gEngine) {
@@ -141,15 +160,15 @@ Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeGetSpectrumDb(
 
 /**
  * 回傳引擎即時遙測陣列 [sampleRate, framesPerBurst, bufferFrames, xruns, latencyMs,
- *                      isAAudio, isExclusive, isNeonActive, leftPeak, rightPeak]
+ *                      isAAudio, isExclusive, isNeonActive, leftPeak, rightPeak, compGrDb]
  */
 JNIEXPORT jfloatArray JNICALL
 Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeGetTelemetry(JNIEnv* env, jobject /*thiz*/) {
-    jfloatArray arr = env->NewFloatArray(10);
+    jfloatArray arr = env->NewFloatArray(11);
     if (!arr) return nullptr;
 
-    float values[10] = {48000.f, 192.f, 384.f, 0.f, 0.f, 0.f, 0.f,
-                        dsp::StereoNeonDsp::isNeonCompiled() ? 1.f : 0.f, 0.f, 0.f};
+    float values[11] = {48000.f, 192.f, 384.f, 0.f, 0.f, 0.f, 0.f,
+                        dsp::StereoNeonDsp::isNeonCompiled() ? 1.f : 0.f, 0.f, 0.f, 0.f};
 
     if (gEngine) {
         const auto t = gEngine->getTelemetry();
@@ -163,9 +182,10 @@ Java_com_dsp_oboeneon_dsp_NativeDspBridge_nativeGetTelemetry(JNIEnv* env, jobjec
         values[7] = t.isNeonActive ? 1.0f : 0.0f;
         values[8] = t.leftPeak;
         values[9] = t.rightPeak;
+        values[10] = t.compressorGrDb;
     }
 
-    env->SetFloatArrayRegion(arr, 0, 10, values);
+    env->SetFloatArrayRegion(arr, 0, 11, values);
     return arr;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BiquadTypes.h"
+#include "StereoCompressor.h"
 
 #include <array>
 #include <atomic>
@@ -117,6 +118,7 @@ public:
     void setPreampDb(float gainDb) noexcept;
     void setMasterBypass(bool bypass) noexcept;
     void setLimiterEnabled(bool enabled) noexcept;
+    void setCompressorParams(const CompressorParams& params) noexcept;
     void resetStates() noexcept;
 
     /**
@@ -146,10 +148,12 @@ public:
 
     float getLeftPeakLinear() const noexcept { return mLeftPeak.load(std::memory_order_relaxed); }
     float getRightPeakLinear() const noexcept { return mRightPeak.load(std::memory_order_relaxed); }
+    float getCompressorGrDb() const noexcept { return mCompressor.getGainReductionDb(); }
 
 private:
     struct ControlSnapshot {
         std::array<std::array<BiquadCoeffs, kBandsPerChannel>, kNumChannels> coeffs{};
+        CompressorParams comp{};
         float preampLinear = 1.0f;
         bool bypass = false;
         bool limiterEnabled = true;
@@ -167,12 +171,14 @@ private:
     // UI 端原始參數保存（用於取樣率變更時重算係數與繪製頻響）
     std::array<std::array<BandParams, kBandsPerChannel>, kNumChannels> mBandParams{};
     std::atomic<double> mSampleRate{48000.0};
+    CompressorParams mUiCompParams{};
     float mUiPreampDb = 0.0f;
     bool mUiBypass = false;
     bool mUiLimiter = true;
 
     // Audio Thread 專屬狀態
     Neon16BandChannel mChannels[kNumChannels]{};
+    StereoCompressor mCompressor{};
     float mCurrentPreamp = 1.0f;
     float mTargetPreamp = 1.0f;
     bool mAudioBypass = false;

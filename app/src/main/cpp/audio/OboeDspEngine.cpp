@@ -201,6 +201,7 @@ EngineTelemetry OboeDspEngine::getTelemetry() const noexcept {
     t.isNeonActive = dsp::StereoNeonDsp::isNeonCompiled();
     t.leftPeak = mDsp.getLeftPeakLinear();
     t.rightPeak = mDsp.getRightPeakLinear();
+    t.compressorGrDb = mDsp.getCompressorGrDb();
 
     std::shared_ptr<oboe::AudioStream> stream;
     {

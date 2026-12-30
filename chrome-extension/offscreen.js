@@ -8,6 +8,10 @@ let sourceNode = null;
 let leftFilters = [];
 let rightFilters = [];
 let preampGain = null;
+let compNode = null;
+let compMakeup = null;
+let compDry = null;
+let compWet = null;
 let limiterNode = null;
 let analyserL = null;
 let analyserR = null;
@@ -32,6 +36,10 @@ function stopCapture() {
   leftFilters = [];
   rightFilters = [];
   preampGain = null;
+  compNode = null;
+  compMakeup = null;
+  compDry = null;
+  compWet = null;
   limiterNode = null;
   analyserL = null;
   analyserR = null;
@@ -90,6 +98,15 @@ async function startCapture(streamId, config) {
   prevR.connect(merger, 0, 1);
 
   preampGain = audioCtx.createGain();
+
+  // Stereo Soft-Knee Compressor + Makeup + Dry/Wet Parallel Mix
+  compNode = audioCtx.createDynamicsCompressor();
+  compMakeup = audioCtx.createGain();
+  compDry = audioCtx.createGain();
+  compWet = audioCtx.createGain();
+  compDry.gain.value = 1.0;
+  compWet.gain.value = 0.0;
+
   limiterNode = audioCtx.createDynamicsCompressor();
   limiterNode.threshold.value = -1.0;
   limiterNode.knee.value = 3.0;
@@ -110,7 +127,12 @@ async function startCapture(streamId, config) {
 
   sourceNode.connect(splitter);
   merger.connect(preampGain);
-  preampGain.connect(limiterNode);
+  preampGain.connect(compDry);
+  preampGain.connect(compNode);
+  compNode.connect(compMakeup);
+  compMakeup.connect(compWet);
+  compDry.connect(limiterNode);
+  compWet.connect(limiterNode);
   limiterNode.connect(audioCtx.destination);
 
   limiterNode.connect(postSplitter);
@@ -154,6 +176,20 @@ function applyConfig(cfg) {
   const now = audioCtx.currentTime;
   const preampLinear = cfg.masterBypass ? 1.0 : Math.pow(10, (cfg.preampDb || 0) / 20);
   preampGain.gain.setTargetAtTime(preampLinear, now, 0.015);
+
+  if (compNode && compMakeup && compDry && compWet && cfg.compressor) {
+    const c = cfg.compressor;
+    const active = !cfg.masterBypass && !!c.enabled;
+    const mix = active ? Math.max(0, Math.min(1, c.mix ?? 1)) : 0;
+    compNode.threshold.setTargetAtTime(Math.max(-60, Math.min(0, c.thresholdDb ?? -18)), now, 0.015);
+    compNode.ratio.setTargetAtTime(Math.max(1, Math.min(20, c.ratio ?? 4)), now, 0.015);
+    compNode.knee.setTargetAtTime(Math.max(0, Math.min(40, c.kneeDb ?? 6)), now, 0.015);
+    compNode.attack.setTargetAtTime(Math.max(0.0001, Math.min(1, (c.attackMs ?? 10) / 1000)), now, 0.015);
+    compNode.release.setTargetAtTime(Math.max(0.01, Math.min(1, (c.releaseMs ?? 120) / 1000)), now, 0.015);
+    compMakeup.gain.setTargetAtTime(Math.pow(10, (c.makeupDb ?? 0) / 20), now, 0.015);
+    compDry.gain.setTargetAtTime(1 - mix, now, 0.015);
+    compWet.gain.setTargetAtTime(mix, now, 0.015);
+  }
 
   if (limiterNode) {
     limiterNode.threshold.setTargetAtTime(cfg.limiterEnabled ? -1.0 : 0.0, now, 0.02);
@@ -208,6 +244,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           rightPeak: readPeak(analyserR, timeDataR),
           sampleRate: audioCtx ? audioCtx.sampleRate : 48000,
           baseLatencyMs: audioCtx ? (audioCtx.baseLatency || 0) * 1000 : 0,
+          compReductionDb: compNode && currentConfig?.compressor?.enabled && !currentConfig?.masterBypass ? compNode.reduction : 0,
           spectrumDb
         });
         return;

@@ -27,6 +27,17 @@ data class BandConfig(
     val gainDb: Float = 0f
 )
 
+data class CompressorConfig(
+    val enabled: Boolean = false,
+    val thresholdDb: Float = -18f,
+    val ratio: Float = 4.0f,
+    val attackMs: Float = 10f,
+    val releaseMs: Float = 120f,
+    val kneeDb: Float = 6f,
+    val makeupDb: Float = 0f,
+    val mix: Float = 1.0f
+)
+
 data class EngineTelemetry(
     val sampleRate: Int = 48000,
     val framesPerBurst: Int = 192,
@@ -37,7 +48,8 @@ data class EngineTelemetry(
     val isExclusive: Boolean = false,
     val isNeonActive: Boolean = false,
     val leftPeak: Float = 0f,
-    val rightPeak: Float = 0f
+    val rightPeak: Float = 0f,
+    val compressorGrDb: Float = 0f
 )
 
 /**
@@ -81,6 +93,18 @@ object NativeDspBridge {
     fun setPreampDb(gainDb: Float) = nativeSetPreampDb(gainDb)
     fun setMasterBypass(bypass: Boolean) = nativeSetMasterBypass(bypass)
     fun setLimiterEnabled(enabled: Boolean) = nativeSetLimiterEnabled(enabled)
+    fun setCompressor(config: CompressorConfig) {
+        nativeSetCompressorParams(
+            enabled = config.enabled,
+            thresholdDb = config.thresholdDb,
+            ratio = config.ratio,
+            attackMs = config.attackMs,
+            releaseMs = config.releaseMs,
+            kneeDb = config.kneeDb,
+            makeupDb = config.makeupDb,
+            mix = config.mix
+        )
+    }
     fun setTestSignalMode(mode: TestSignalMode) = nativeSetTestSignalMode(mode.nativeId)
 
     fun computeResponseDb(channel: Int, freqsHz: FloatArray): FloatArray {
@@ -113,7 +137,8 @@ object NativeDspBridge {
             isExclusive = arr[6] > 0.5f,
             isNeonActive = arr[7] > 0.5f,
             leftPeak = arr[8],
-            rightPeak = arr[9]
+            rightPeak = arr[9],
+            compressorGrDb = if (arr.size > 10) arr[10] else 0f
         )
     }
 
@@ -149,6 +174,16 @@ object NativeDspBridge {
     private external fun nativeSetPreampDb(gainDb: Float)
     private external fun nativeSetMasterBypass(bypass: Boolean)
     private external fun nativeSetLimiterEnabled(enabled: Boolean)
+    private external fun nativeSetCompressorParams(
+        enabled: Boolean,
+        thresholdDb: Float,
+        ratio: Float,
+        attackMs: Float,
+        releaseMs: Float,
+        kneeDb: Float,
+        makeupDb: Float,
+        mix: Float
+    )
     private external fun nativeSetTestSignalMode(mode: Int)
     private external fun nativeComputeResponseDb(channel: Int, freqsHz: FloatArray, outDb: FloatArray)
     private external fun nativeComputeSingleBandResponseDb(channel: Int, bandIndex: Int, freqsHz: FloatArray, outDb: FloatArray)
